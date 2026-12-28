@@ -33,3 +33,21 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# SideSort: never commit a signing key
+/key/
+/sidesort-key/
+*.p12
+*.pfx
+*.pem
+
+# Downloaded tools and build output
+/tools/
+/out/
+*.idsig
+__pycache__/
+
+# Local AI assistant settings
+/.claude/
+/.cursor/
+/CLAUDE.md

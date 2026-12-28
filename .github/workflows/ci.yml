@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Pillow (makes the test pictures)
+        run: sudo apt-get update && sudo apt-get install -y python3-pil
+
+      - name: Test
+        run: PATH="$JAVA_HOME/bin:/usr/bin:$PATH" ./build.sh test
+
+      - name: No signing key or app file in the repository
+        run: |
+          if git ls-files | grep -E '\.(p12|pfx|jks|keystore|pem|apk)$|(^|/)key/'; then
+            echo "::error::A signing key or app file was committed"
+            exit 1
+          fi
