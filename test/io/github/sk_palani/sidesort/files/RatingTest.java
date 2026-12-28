@@ -7,136 +7,143 @@ import java.util.Arrays;
 import java.util.Random;
 
 /**
- * args: folder with pictures made by make_pictures.py
+ * args: folder with pictures made by make_pictures.py.
  */
 public class RatingTest {
-  static void ok(boolean b, String s) {
-    if (!b) throw new AssertionError(s);
-    System.out.println("ok  " + s);
+  static void ok(boolean passed, String what) {
+    if (!passed) throw new AssertionError(what);
+    System.out.println("ok  " + what);
   }
 
-  static byte[] get(File f) throws Exception {
-    return Files.readAllBytes(f.toPath());
+  static byte[] get(File file) throws Exception {
+    return Files.readAllBytes(file.toPath());
   }
 
-  static String str(File f) throws Exception {
-    return new String(get(f), StandardCharsets.UTF_8);
+  static String text(File file) throws Exception {
+    return new String(get(file), StandardCharsets.UTF_8);
   }
 
-  static File put(File d, String n, String c) throws Exception {
-    File f = new File(d, n);
-    Files.write(f.toPath(), c.getBytes(StandardCharsets.UTF_8));
-    return f;
+  static File put(File dir, String name, String content) throws Exception {
+    File file = new File(dir, name);
+    Files.write(file.toPath(), content.getBytes(StandardCharsets.UTF_8));
+    return file;
   }
 
-  static int rd(File f) {
-    return Rating.read(new Sorter.Dir(f.getParentFile()), f);
+  static int read(File photo) {
+    return Rating.read(new Sorter.Dir(photo.getParentFile()), photo);
   }
 
-  static String wr(File f, int n) throws Exception {
-    return Rating.write(new Sorter.Dir(f.getParentFile()), f, n);
+  static String rate(File photo, int stars) throws Exception {
+    return Rating.write(new Sorter.Dir(photo.getParentFile()), photo, stars);
   }
 
-  static void un(File f, String u) throws Exception {
-    Rating.undo(new Sorter.Dir(f.getParentFile()), f, u);
+  static void undo(File photo, String note) throws Exception {
+    Rating.undo(new Sorter.Dir(photo.getParentFile()), photo, note);
   }
 
-  public static void main(String[] a) throws Exception {
-    File d = new File(a[0]);
-    for (String n : new String[]{"plain.jpg",
+  public static void main(String[] args) throws Exception {
+    File dir = new File(args[0]);
+    for (String name : new String[]{"plain.jpg",
                                  "exif.jpg",
                                  "xmp.jpg",
                                  "rated.jpg",
                                  "mpf.jpg",
                                  "trailer.jpg",
                                  "full.jpg"}) {
-      File f    = new File(d, n);
-      long date = f.lastModified(), size = f.length();
-      int  was  = rd(f);
-      ok(was == (n.equals("rated.jpg") ? 3 : 0), n + ": read " + was);
-      String  u    = wr(f, 5);
-      boolean side = new File(d, n.replace(".jpg", ".xmp")).exists();
-      ok(rd(f) == 5 && f.lastModified() == date && side == n.equals("full.jpg") && (side == (f.length() == size)), n + ": 5 stars " + (side ? "in a new .xmp (no room inside)" : "inside, date kept, size changed"));
-      long s5 = f.length();
-      wr(f, 2);
-      ok(rd(f) == 2 && (side || f.length() != s5), n + ": changed to 2");
-      un(f, u);
-      ok(rd(f) == was, n + ": undo");
-      ok(wr(f, was) == null, n + ": same rating changes nothing");
+      File photo = new File(dir, name);
+      long date  = photo.lastModified(), size = photo.length();
+      int  was   = read(photo);
+      ok(was == (name.equals("rated.jpg") ? 3 : 0), name + ": read " + was);
+      String  note = rate(photo, 5);
+      boolean side = new File(dir, name.replace(".jpg", ".xmp")).exists();
+      ok(read(photo) == 5 && photo.lastModified() == date
+          && side == name.equals("full.jpg") && (side == (photo.length() == size)),
+          name + ": 5 stars " + (side ? "in a new .xmp (no room inside)" : "inside, date kept, size changed"));
+      long sizeRated = photo.length();
+      rate(photo, 2);
+      ok(read(photo) == 2 && (side || photo.length() != sizeRated), name + ": changed to 2");
+      undo(photo, note);
+      ok(read(photo) == was, name + ": undo");
+      ok(rate(photo, was) == null, name + ": same rating changes nothing");
     }
-    File   png = new File(d, "p.png");
-    byte[] pb  = get(png);
-    String u   = wr(png, 4);
-    ok(rd(png) == 4 && Arrays.equals(pb, get(png)) && new File(d, "p.xmp").exists(), "png: new .xmp, picture untouched");
-    un(png, u);
-    ok(rd(png) == 0 && !new File(d, "p.xmp").exists(), "png: undo removes the .xmp it made");
-    u = wr(png, 4);
-    put(d, "p.xmp", str(new File(d, "p.xmp")).replace("<rdf:Description", "<rdf:Description xmlns:q=\"q\" q:me=\"1\""));
-    un(png, u);
-    ok(str(new File(d, "p.xmp")).contains("q:me") && rd(png) == 0, "png: undo keeps an .xmp someone else edited");
+    File   png      = new File(dir, "p.png");
+    byte[] pngBytes = get(png);
+    String pngNote  = rate(png, 4);
+    ok(read(png) == 4 && Arrays.equals(pngBytes, get(png)) && new File(dir, "p.xmp").exists(), "png: new .xmp, picture untouched");
+    undo(png, pngNote);
+    ok(read(png) == 0 && !new File(dir, "p.xmp").exists(), "png: undo removes the .xmp it made");
+    pngNote = rate(png, 4);
+    put(dir, "p.xmp", text(new File(dir, "p.xmp")).replace("<rdf:Description", "<rdf:Description xmlns:q=\"q\" q:me=\"1\""));
+    undo(png, pngNote);
+    ok(text(new File(dir, "p.xmp")).contains("q:me") && read(png) == 0, "png: undo keeps an .xmp someone else edited");
 
-    String R  = "xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"", X = "xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"";
-    File   j  = new File(d, "plain.jpg");
-    byte[] jb = get(j);
+    String rdfNamespace = "xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"",
+        xmpNamespace = "xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"";
+    File   jpeg         = new File(dir, "plain.jpg");
+    byte[] jpegBytes    = get(jpeg);
     String[][] cases = {
         {"attribute",
-         "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF " + R + "><rdf:Description rdf:about=\"\" " + X + " xmp:Rating=\"1\" xmp:Label=\"Rödé ★\"/></rdf:RDF></x:xmpmeta>",
+         "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF " + rdfNamespace + "><rdf:Description rdf:about=\"\" "
+             + xmpNamespace + " xmp:Rating=\"1\" xmp:Label=\"Rödé ★\"/></rdf:RDF></x:xmpmeta>",
          "xmp:Rating=\"1\"",
          "xmp:Rating=\"4\""},
         {"element",
-         "<rdf:RDF " + R + "><rdf:Description " + X + ">\r\n  <xmp:Rating>1</xmp:Rating><xmp:Label>x</xmp:Label></rdf:Description></rdf:RDF>",
+         "<rdf:RDF " + rdfNamespace + "><rdf:Description " + xmpNamespace
+             + ">\r\n  <xmp:Rating>1</xmp:Rating><xmp:Label>x</xmp:Label></rdf:Description></rdf:RDF>",
          "<xmp:Rating>1<",
          "<xmp:Rating>4<"},
         {"old prefix",
-         "<rdf:RDF " + R + "><rdf:Description xmlns:xap='http://ns.adobe.com/xap/1.0/' xap:Rating='-1'/></rdf:RDF>",
+         "<rdf:RDF " + rdfNamespace + "><rdf:Description xmlns:xap='http://ns.adobe.com/xap/1.0/' xap:Rating='-1'/></rdf:RDF>",
          "xap:Rating='-1'",
          "xap:Rating='4'"},
         {"no rating yet",
-         "<rdf:RDF " + R + "><rdf:Description rdf:about=\"a>b\" " + X + " xmp:Label=\"L\"/></rdf:RDF>",
+         "<rdf:RDF " + rdfNamespace + "><rdf:Description rdf:about=\"a>b\" " + xmpNamespace + " xmp:Label=\"L\"/></rdf:RDF>",
          "<rdf:Description",
          "<rdf:Description xmp:Rating=\"4\""},
         {"no namespace yet",
-         "<rdf:RDF " + R + "><rdf:Description rdf:about=\"\"><a xmlns=\"k\"/></rdf:Description></rdf:RDF>",
+         "<rdf:RDF " + rdfNamespace + "><rdf:Description rdf:about=\"\"><a xmlns=\"k\"/></rdf:Description></rdf:RDF>",
          "<rdf:Description",
-         "<rdf:Description " + X + " xmp:Rating=\"4\""}};
-    for (String[] c : cases)
-      for (String n : new String[]{"plain.xmp", "plain.jpg.xmp"}) {
-        File s = put(d, n, c[1]);
-        wr(j, 4);
-        ok(str(s).equals(c[1].replace(c[2], c[3])) && rd(j) == 4 && Arrays.equals(jb, get(j)), n + " " + c[0] + ": only the rating changed");
-        s.delete();
+         "<rdf:Description " + xmpNamespace + " xmp:Rating=\"4\""}};
+    for (String[] testCase : cases)
+      for (String name : new String[]{"plain.xmp", "plain.jpg.xmp"}) {
+        File sidecar = put(dir, name, testCase[1]);
+        rate(jpeg, 4);
+        ok(text(sidecar).equals(testCase[1].replace(testCase[2], testCase[3])) && read(jpeg) == 4 && Arrays.equals(jpegBytes, get(jpeg)),
+            name + " " + testCase[0] + ": only the rating changed");
+        sidecar.delete();
       }
     for (String bad : new String[]{"", "hello", "<a><b></a>", "<!DOCTYPE a [<!ENTITY b \"c\">]>" + cases[0][1]}) {
-      File s = put(d, "plain.xmp", bad);
+      File sidecar = put(dir, "plain.xmp", bad);
       try {
-        wr(j, 4);
+        rate(jpeg, 4);
         ok(false, "bad xmp accepted");
-      } catch (java.io.IOException e) {
-        ok(str(s).equals(bad) && Arrays.equals(jb, get(j)), "damaged .xmp left alone: " + e.getMessage());
+      } catch (java.io.IOException exception) {
+        ok(text(sidecar).equals(bad) && Arrays.equals(jpegBytes, get(jpeg)), "damaged .xmp left alone: " + exception.getMessage());
       }
-      s.delete();
+      sidecar.delete();
     }
-    Files.write(new File(d, "cut.jpg").toPath(), Arrays.copyOf(jb, 300));
-    File   cut = new File(d, "cut.jpg");
-    byte[] cb  = get(cut);
-    wr(cut, 3);
-    ok(Arrays.equals(cb, get(cut)) && rd(cut) == 3, "damaged jpeg untouched, rating beside it");
-    String[] left = d.list((x, n) -> n.endsWith(".tmp"));
+    Files.write(new File(dir, "cut.jpg").toPath(), Arrays.copyOf(jpegBytes, 300));
+    File   cut      = new File(dir, "cut.jpg");
+    byte[] cutBytes = get(cut);
+    rate(cut, 3);
+    ok(Arrays.equals(cutBytes, get(cut)) && read(cut) == 3, "damaged jpeg untouched, rating beside it");
+    String[] left = dir.list((folder, name) -> name.endsWith(".tmp"));
     ok(left.length == 0, "no temporary files left");
-    Random r     = new Random(1);
-    int    tried = 0;
-    for (int i = 0; i < 400; i++) {
-      byte[] b = get(new File(d, "xmp.jpg"));
-      for (int k = 0; k < 4; k++) b[r.nextInt(3000)] = (byte) r.nextInt();
-      File z = new File(d, "fuzz.jpg");
-      Files.write(z.toPath(), b);
-      new File(d, "fuzz.xmp").delete();
-      wr(z, 1 + i % 5);
-      byte[] c = get(z);
-      if (rd(z) != 1 + i % 5) throw new AssertionError("fuzz " + i);
-      int t = 20000;
-      if (!Arrays.equals(Arrays.copyOfRange(b, b.length - t, b.length), Arrays.copyOfRange(c, c.length - t, c.length)))
-        throw new AssertionError("fuzz tail " + i);
+    Random random = new Random(1);
+    int    tried  = 0;
+    for (int index = 0; index < 400; index++) {
+      byte[] damaged = get(new File(dir, "xmp.jpg"));
+      for (int change = 0; change < 4; change++) damaged[random.nextInt(3000)] = (byte) random.nextInt();
+      File fuzzed = new File(dir, "fuzz.jpg");
+      Files.write(fuzzed.toPath(), damaged);
+      new File(dir, "fuzz.xmp").delete();
+      rate(fuzzed, 1 + index % 5);
+      byte[] saved = get(fuzzed);
+      if (read(fuzzed) != 1 + index % 5) throw new AssertionError("fuzz " + index);
+      int tailSize = 20000;
+      if (!Arrays.equals(Arrays.copyOfRange(damaged, damaged.length - tailSize, damaged.length),
+          Arrays.copyOfRange(saved, saved.length - tailSize, saved.length)))
+        throw new AssertionError("fuzz tail " + index);
       tried++;
     }
     ok(tried == 400, "400 randomly damaged headers: rating kept, picture data untouched");

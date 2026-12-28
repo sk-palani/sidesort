@@ -18,46 +18,46 @@ public final class Duplicates {
    */
   public static List<List<Copy>> find(List<File> photos, List<File> sorted, BooleanSupplier stop, IntConsumer progress) {
     Map<Long, List<File>> bySize = new LinkedHashMap<>();
-    for (File f : photos) {
+    for (File photo : photos) {
       if (stop.getAsBoolean()) return null;
       try {
-        bySize.computeIfAbsent(Rating.pictureSize(f), k -> new ArrayList<>()).add(f);
-      } catch (IOException e) { /* unreadable: never a duplicate */ }
+        bySize.computeIfAbsent(Rating.pictureSize(photo), size -> new ArrayList<>()).add(photo);
+      } catch (IOException exception) { /* unreadable: never a duplicate */ }
     }
     int todo = 0, done = 0;
-    for (List<File> l : bySize.values()) if (l.size() > 1) todo += l.size();
+    for (List<File> sameSize : bySize.values()) if (sameSize.size() > 1) todo += sameSize.size();
     Map<File, Sorter.Dir> dirs = new HashMap<>();
     List<List<Copy>>      out  = new ArrayList<>();
-    for (List<File> l : bySize.values()) {
-      if (l.size() < 2) continue;
+    for (List<File> sameSize : bySize.values()) {
+      if (sameSize.size() < 2) continue;
       Map<String, List<Copy>> same = new LinkedHashMap<>();
-      for (File f : l) {
+      for (File photo : sameSize) {
         if (stop.getAsBoolean()) return null;
         try {
-          same.computeIfAbsent(Rating.pictureKey(f), k -> new ArrayList<>())
-              .add(new Copy(f, dirs.computeIfAbsent(f.getParentFile(), Sorter.Dir::new)));
-        } catch (IOException e) { /* unreadable: never a duplicate */ }
+          same.computeIfAbsent(Rating.pictureKey(photo), key -> new ArrayList<>())
+              .add(new Copy(photo, dirs.computeIfAbsent(photo.getParentFile(), Sorter.Dir::new)));
+        } catch (IOException exception) { /* unreadable: never a duplicate */ }
         progress.accept(100 * ++done / todo);
       }
-      for (List<Copy> s : same.values())
-        if (s.size() > 1) {
-          Collections.sort(s, (a, b) -> {
-            int c = Integer.compare(b.rating, a.rating);
-            if (c == 0) c = Boolean.compare(b.notes, a.notes);
-            if (c == 0) c = Boolean.compare(in(b.file, sorted), in(a.file, sorted)); // already sorted wins
-            if (c == 0) c = Long.compare(a.date, b.date);
-            if (c == 0) c = Integer.compare(a.file.getPath().length(), b.file.getPath().length());
-            return c != 0 ? c : a.file.compareTo(b.file);
+      for (List<Copy> set : same.values())
+        if (set.size() > 1) {
+          Collections.sort(set, (first, second) -> {
+            int result = Integer.compare(second.rating, first.rating);
+            if (result == 0) result = Boolean.compare(second.notes, first.notes);
+            if (result == 0) result = Boolean.compare(in(second.file, sorted), in(first.file, sorted)); // already sorted wins
+            if (result == 0) result = Long.compare(first.date, second.date);
+            if (result == 0) result = Integer.compare(first.file.getPath().length(), second.file.getPath().length());
+            return result != 0 ? result : first.file.compareTo(second.file);
           });
-          s.get(0).keep = true;
-          out.add(s);
+          set.get(0).keep = true;
+          out.add(set);
         }
     }
     return out;
   }
 
-  private static boolean in(File f, List<File> dirs) {
-    for (File d : dirs) if (Sorter.inside(f, d)) return true;
+  private static boolean in(File file, List<File> dirs) {
+    for (File dir : dirs) if (Sorter.inside(file, dir)) return true;
     return false;
   }
 
@@ -68,25 +68,25 @@ public final class Duplicates {
    */
   public static List<List<File[]>> trash(List<Copy> set, File trashDir, long now) throws IOException {
     List<List<File[]>> out = new ArrayList<>();
-    for (Copy c : set) {
-      if (c.keep) continue;
-      String  key  = Rating.pictureKey(c.file);
+    for (Copy copy : set) {
+      if (copy.keep) continue;
+      String  key  = Rating.pictureKey(copy.file);
       boolean safe = false;
-      for (Copy k : set)
-        safe |= k.keep && !k.file.equals(c.file) && k.file.isFile() && Rating.pictureKey(k.file).equals(key);
+      for (Copy other : set)
+        safe |= other.keep && !other.file.equals(copy.file) && other.file.isFile() && Rating.pictureKey(other.file).equals(key);
       if (!safe)
-        throw new IOException("The copy to keep has changed, so " + c.file.getName() + " was left alone");
-      Sorter.Dir  d      = new Sorter.Dir(c.file.getParentFile());
-      Set<String> others = new HashSet<>(d.group(Sorter.stem(c.file.getName())));
-      others.remove(c.file.getName());
-      for (String n : others) {
-        String l = n.toLowerCase(Locale.ROOT);
-        if (!l.endsWith(".xmp") && !l.endsWith(".txt")) {
-          d = Sorter.Dir.only(c.file);
+        throw new IOException("The copy to keep has changed, so " + copy.file.getName() + " was left alone");
+      Sorter.Dir  names  = new Sorter.Dir(copy.file.getParentFile());
+      Set<String> others = new HashSet<>(names.group(Sorter.stem(copy.file.getName())));
+      others.remove(copy.file.getName());
+      for (String name : others) {
+        String lower = name.toLowerCase(Locale.ROOT);
+        if (!lower.endsWith(".xmp") && !lower.endsWith(".txt")) {
+          names = Sorter.Dir.only(copy.file);
           break;
         }
       }
-      out.add(Sorter.trash(d, c.file, trashDir, now));
+      out.add(Sorter.trash(names, copy.file, trashDir, now));
     }
     return out;
   }
@@ -98,11 +98,11 @@ public final class Duplicates {
     public final long    date;
     public       boolean keep;
 
-    public Copy(File f, Sorter.Dir d) {
-      file   = f;
-      rating = Rating.read(d, f);
-      notes  = !Rating.sidecars(d, f).isEmpty();
-      date   = f.lastModified();
+    public Copy(File photo, Sorter.Dir dir) {
+      file   = photo;
+      rating = Rating.read(dir, photo);
+      notes  = !Rating.sidecars(dir, photo).isEmpty();
+      date   = photo.lastModified();
     }
   }
 }

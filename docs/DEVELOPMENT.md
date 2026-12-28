@@ -37,6 +37,13 @@ Run `./build.sh` once first: it makes `R.java`, which the code needs. Then in *P
 
 Use `./build.sh` to make the app. IDEA's own build only checks that the code compiles.
 
+### Checkstyle
+`config/checkstyle.xml` checks names, line length and common mistakes. Indentation, aligned columns, braces and import order are left to IDEA. `build.sh` and GitHub do not run it.
+
+1. Install the *CheckStyle-IDEA* plugin.
+2. In *Settings > Tools > Checkstyle*, pick Checkstyle 14 or newer.
+3. Press **+** under *Configuration File*, choose `config/checkstyle.xml` and tick it as active.
+
 ## Mockups and wireframes
 Everything in `docs/screens/` is drawn by one script. Change the script, never the SVGs:
 

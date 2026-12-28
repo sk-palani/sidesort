@@ -20,28 +20,28 @@ final class PhotoView extends ImageView {
   private       float                zoom = 1, panX, panY, lastX, lastY, startX, startY;
   private boolean tracking, swiping; // tracking: this touch began on the photo now showing
 
-  PhotoView(Context c, Listener l) {
-    super(c);
-    listener = l;
+  PhotoView(Context context, Listener swipeListener) {
+    super(context);
+    listener = swipeListener;
     setScaleType(ScaleType.MATRIX);
-    taps = new GestureDetector(c, new GestureDetector.SimpleOnGestureListener() {
+    taps = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
       @Override
-      public boolean onDown(MotionEvent e) {
+      public boolean onDown(MotionEvent event) {
         return true;
       }
 
       @Override
-      public boolean onDoubleTap(MotionEvent e) {
+      public boolean onDoubleTap(MotionEvent event) {
         swiping = false;
         listener.onDoubleTap();
         return true;
       }
     });
     taps.setIsLongpressEnabled(false);
-    pinch = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+    pinch = new ScaleGestureDetector(context, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
       @Override
-      public boolean onScale(ScaleGestureDetector d) {
-        zoomAt(zoom * d.getScaleFactor(), d.getFocusX(), d.getFocusY());
+      public boolean onScale(ScaleGestureDetector detector) {
+        zoomAt(zoom * detector.getScaleFactor(), detector.getFocusX(), detector.getFocusY());
         return true;
       }
     });
@@ -51,14 +51,14 @@ final class PhotoView extends ImageView {
   /**
    * The main direction of a drag, or NONE while it is too diagonal to be sure.
    */
-  static int direction(float dx, float dy) {
-    float ax = Math.abs(dx), ay = Math.abs(dy);
-    return ax > 1.5f * ay ? dx < 0 ? LEFT : RIGHT : ay > 1.5f * ax ? dy < 0 ? UP : DOWN : NONE;
+  static int direction(float deltaX, float deltaY) {
+    float distanceX = Math.abs(deltaX), distanceY = Math.abs(deltaY);
+    return distanceX > 1.5f * distanceY ? deltaX < 0 ? LEFT : RIGHT : distanceY > 1.5f * distanceX ? deltaY < 0 ? UP : DOWN : NONE;
   }
 
-  void show(Drawable d) {
+  void show(Drawable image) {
     tracking = false;
-    setImageDrawable(d);
+    setImageDrawable(image);
     home(false);
     zoom = 1;
     panX = panY = 0;
@@ -82,61 +82,61 @@ final class PhotoView extends ImageView {
   /**
    * Sends the photo off the screen in the direction it was swiped.
    */
-  void fly(int d) {
+  void fly(int direction) {
     animate().cancel();
-    animate().translationX(d == LEFT ? -getWidth() : d == RIGHT ? getWidth() : 0)
-        .translationY(d == UP ? -getHeight() : d == DOWN ? getHeight() : 0).alpha(0).setDuration(FLY);
+    animate().translationX(direction == LEFT ? -getWidth() : direction == RIGHT ? getWidth() : 0)
+        .translationY(direction == UP ? -getHeight() : direction == DOWN ? getHeight() : 0).alpha(0).setDuration(FLY);
   }
 
-  private void zoomAt(float z, float x, float y) {
-    z = Math.max(1, Math.min(8, z));
-    float cx = x - getWidth() / 2f, cy = y - getHeight() / 2f, k = z / zoom;
-    panX = cx - (cx - panX) * k;
-    panY = cy - (cy - panY) * k;
-    zoom = z;
+  private void zoomAt(float newZoom, float focusX, float focusY) {
+    newZoom = Math.max(1, Math.min(8, newZoom));
+    float fromCentreX = focusX - getWidth() / 2f, fromCentreY = focusY - getHeight() / 2f, factor = newZoom / zoom;
+    panX = fromCentreX - (fromCentreX - panX) * factor;
+    panY = fromCentreY - (fromCentreY - panY) * factor;
+    zoom = newZoom;
     apply();
   }
 
   private void apply() {
-    Drawable d  = getDrawable();
-    float    vw = getWidth(), vh = getHeight();
-    if (d == null || vw == 0 || vh == 0 || d.getIntrinsicWidth() <= 0) return;
-    float w  = d.getIntrinsicWidth(), h = d.getIntrinsicHeight();
-    float s  = Math.min(vw / w, vh / h) * zoom;
-    float mx = Math.max(0, (w * s - vw) / 2), my = Math.max(0, (h * s - vh) / 2);
-    panX = Math.max(-mx, Math.min(mx, panX));
-    panY = Math.max(-my, Math.min(my, panY));
-    Matrix m = new Matrix();
-    m.setScale(s, s);
-    m.postTranslate((vw - w * s) / 2 + panX, (vh - h * s) / 2 + panY);
-    setImageMatrix(m);
+    Drawable image     = getDrawable();
+    float    viewWidth = getWidth(), viewHeight = getHeight();
+    if (image == null || viewWidth == 0 || viewHeight == 0 || image.getIntrinsicWidth() <= 0) return;
+    float imageWidth = image.getIntrinsicWidth(), imageHeight = image.getIntrinsicHeight();
+    float scale      = Math.min(viewWidth / imageWidth, viewHeight / imageHeight) * zoom;
+    float maxPanX    = Math.max(0, (imageWidth * scale - viewWidth) / 2), maxPanY = Math.max(0, (imageHeight * scale - viewHeight) / 2);
+    panX = Math.max(-maxPanX, Math.min(maxPanX, panX));
+    panY = Math.max(-maxPanY, Math.min(maxPanY, panY));
+    Matrix matrix = new Matrix();
+    matrix.setScale(scale, scale);
+    matrix.postTranslate((viewWidth - imageWidth * scale) / 2 + panX, (viewHeight - imageHeight * scale) / 2 + panY);
+    setImageMatrix(matrix);
   }
 
   @Override
-  protected void onSizeChanged(int w, int h, int ow, int oh) {
-    super.onSizeChanged(w, h, ow, oh);
+  protected void onSizeChanged(int width, int height, int oldWidth, int oldHeight) {
+    super.onSizeChanged(width, height, oldWidth, oldHeight);
     apply();
   }
 
-  private float progress(float dx, float dy) {
-    return Math.max(Math.abs(dx), Math.abs(dy)) / (Math.min(getWidth(), getHeight()) / 5f);
+  private float progress(float deltaX, float deltaY) {
+    return Math.max(Math.abs(deltaX), Math.abs(deltaY)) / (Math.min(getWidth(), getHeight()) / 5f);
   }
 
   @Override
-  public boolean onTouchEvent(MotionEvent e) {
-    int a = e.getActionMasked();
+  public boolean onTouchEvent(MotionEvent event) {
+    int action = event.getActionMasked();
     // The view itself slides while dragging, so measure the drag on the screen.
-    float x = e.getRawX(), y = e.getRawY();
-    if (a == MotionEvent.ACTION_DOWN) {
+    float touchX = event.getRawX(), touchY = event.getRawY();
+    if (action == MotionEvent.ACTION_DOWN) {
       tracking = isEnabled();
       swiping  = zoom <= 1.01f;
-      startX   = lastX = x;
-      startY   = lastY = y;
+      startX   = lastX = touchX;
+      startY   = lastY = touchY;
     }
     if (!tracking) return true;
-    taps.onTouchEvent(e);
-    if (tracking) pinch.onTouchEvent(e);
-    switch (a) {
+    taps.onTouchEvent(event);
+    if (tracking) pinch.onTouchEvent(event);
+    switch (action) {
       case MotionEvent.ACTION_POINTER_DOWN:
         swiping = false;
         home(false);
@@ -146,31 +146,35 @@ final class PhotoView extends ImageView {
         lastX = Float.NaN;
         break;
       case MotionEvent.ACTION_MOVE:
-        if (e.getPointerCount() > 1) break;
+        if (event.getPointerCount() > 1) break;
         if (Float.isNaN(lastX)) {
-          lastX = x;
-          lastY = y;
+          lastX = touchX;
+          lastY = touchY;
         }
         if (swiping) {
-          setTranslationX(x - startX);
-          setTranslationY(y - startY);
-          setRotation((x - startX) / Math.max(1, getWidth()) * 5);
-          listener.onDrag(direction(x - startX, y - startY), progress(x - startX, y - startY));
+          setTranslationX(touchX - startX);
+          setTranslationY(touchY - startY);
+          setRotation((touchX - startX) / Math.max(1, getWidth()) * 5);
+          listener.onDrag(direction(touchX - startX, touchY - startY), progress(touchX - startX, touchY - startY));
         } else if (zoom > 1) {
-          panX += x - lastX;
-          panY += y - lastY;
+          panX += touchX - lastX;
+          panY += touchY - lastY;
           apply();
         }
-        lastX = x;
-        lastY = y;
+        lastX = touchX;
+        lastY = touchY;
         break;
       case MotionEvent.ACTION_UP:
       case MotionEvent.ACTION_CANCEL:
         tracking = false;
         listener.onDrag(NONE, 0);
-        int d = swiping && a == MotionEvent.ACTION_UP && progress(x - startX, y - startY) >= 1 ? direction(x - startX, y - startY) : NONE;
-        if (d == NONE) home(true);
-        else listener.onSwipe(d);
+        int direction = swiping && action == MotionEvent.ACTION_UP && progress(touchX - startX, touchY - startY) >= 1
+            ? direction(touchX - startX, touchY - startY)
+            : NONE;
+        if (direction == NONE) home(true);
+        else listener.onSwipe(direction);
+        break;
+      default:
         break;
     }
     return true;
