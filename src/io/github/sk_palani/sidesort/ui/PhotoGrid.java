@@ -1,14 +1,14 @@
 package io.github.sk_palani.sidesort.ui;
 
-import android.content.Context;
-import android.view.MotionEvent;
-import android.widget.GridView;
-
 import java.io.File;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+
+import android.content.Context;
+import android.view.MotionEvent;
+import android.widget.GridView;
 
 /**
  * Thumbnails. Press and hold, then drag, to select; swipe a selected photo sideways to act on all selected.

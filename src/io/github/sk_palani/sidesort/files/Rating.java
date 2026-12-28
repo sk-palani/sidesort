@@ -1,7 +1,6 @@
 package io.github.sk_palani.sidesort.files;
 
-import org.xml.sax.InputSource;
-
+import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -10,7 +9,8 @@ import java.nio.file.Files;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import javax.xml.parsers.DocumentBuilderFactory;
+
+import org.xml.sax.InputSource;
 
 /**
  * Star ratings in the standard XMP form other photo programs read. An existing .xmp file is updated; otherwise a JPEG

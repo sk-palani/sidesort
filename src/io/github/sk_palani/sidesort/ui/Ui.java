@@ -1,5 +1,7 @@
 package io.github.sk_palani.sidesort.ui;
 
+import java.util.function.Consumer;
+
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
@@ -17,8 +19,6 @@ import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
 import io.github.sk_palani.sidesort.R;
-
-import java.util.function.Consumer;
 
 /**
  * Colours and building blocks: light or dark with the system, wallpaper colours where Android has them (12 and up).
@@ -41,9 +41,9 @@ final class Ui {
     accent       = color(dark ? "accent1_200" : "accent1_600", dark ? 0xFFF0BD80 : 0xFF8A5A1F);
     onAccent     = color(dark ? "accent1_800" : "accent1_0", dark ? 0xFF432B0B : 0xFFFFFFFF);
     action       = dark ? new int[]{0xFF8FC2E8, 0xFF93D3A2, 0xFFE8C77E, 0xFFF2A79B} : new int[]{0xFF1F6391,
-                                                                                            0xFF2A6E3F,
-                                                                                            0xFF7A5900,
-                                                                                            0xFFA83B2C};
+                                                                                                0xFF2A6E3F,
+                                                                                                0xFF7A5900,
+                                                                                                0xFFA83B2C};
     // The system's own font, so a font chosen for the whole device is used here too.
     int fontName = Resources.getSystem().getIdentifier("config_bodyFontFamily", "string", "android");
     normal = Typeface.create(fontName == 0 ? "sans-serif" : context.getString(fontName), Typeface.NORMAL);

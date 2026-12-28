@@ -37,6 +37,9 @@ Run `./build.sh` once first: it makes `R.java`, which the code needs. Then in *P
 
 Use `./build.sh` to make the app. IDEA's own build only checks that the code compiles.
 
+### Code layout
+IDEA reads the layout from `.editorconfig`: two-space indent, aligned columns, and imports in the order `javax`, `java`, all others, static. Keep *Enable EditorConfig support* ticked in *Settings > Editor > Code Style*, and tick *Optimize imports* when you reformat.
+
 ### Checkstyle
 `config/checkstyle.xml` checks names, line length and common mistakes. Indentation, aligned columns, braces and import order are left to IDEA. `build.sh` and GitHub do not run it.
 

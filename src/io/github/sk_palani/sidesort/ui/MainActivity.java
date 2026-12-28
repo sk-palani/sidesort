@@ -1,5 +1,14 @@
 package io.github.sk_palani.sidesort.ui;
 
+import java.io.File;
+import java.io.IOException;
+import java.util.*;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
+
 import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
@@ -32,15 +41,6 @@ import io.github.sk_palani.sidesort.files.Rating;
 import io.github.sk_palani.sidesort.files.Sorter;
 import org.json.JSONArray;
 import org.json.JSONException;
-
-import java.io.File;
-import java.io.IOException;
-import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.function.Consumer;
-import java.util.function.Predicate;
 
 @SuppressWarnings("deprecation") // Plain file access is what lets photos move without a prompt each time.
 public final class MainActivity extends Activity {
@@ -279,7 +279,7 @@ public final class MainActivity extends Activity {
     File left = target(LEFT, cardFolder), right = target(RIGHT, cardFolder);
     lines.addView(ui.one(ui.text(left == null && right == null ? label(cardFolder)
         : "←  " + (left == null ? "not set" : left.getName())
-            + "     " + (right == null ? "not set" : right.getName()) + "  →", 14, ui.dim, false)));
+        + "     " + (right == null ? "not set" : right.getName()) + "  →", 14, ui.dim, false)));
     cardView.addView(lines, Ui.share(-2));
     cardView.addView(ui.iconButton(R.drawable.ic_more, "Options for " + cardFolder.getName(), view -> folderOptions(cardFolder)));
     work.execute(() -> {
@@ -332,10 +332,10 @@ public final class MainActivity extends Activity {
         .setting(R.drawable.ic_label, "Prefix for this folder", prefix, () -> askPrefix(cardFolder, () -> folderOptions(cardFolder)))
         .setting(tap ? R.drawable.ic_label : R.drawable.ic_star, "Double-tap in this folder",
             tap ? "Adds or removes the prefix. Tap to change to favourite"
-            : "Favourite (5 stars). Tap to change to prefix", () -> {
-          prefs.edit().putBoolean("prefixTap:" + cardFolder.getPath(), !tap).apply();
-          folderOptions(cardFolder);
-        })
+                : "Favourite (5 stars). Tap to change to prefix", () -> {
+              prefs.edit().putBoolean("prefixTap:" + cardFolder.getPath(), !tap).apply();
+              folderOptions(cardFolder);
+            })
         .divider()
         .action(R.drawable.ic_copy, "Find duplicates", "Exact copies only", () -> {
           folder = cardFolder;
@@ -660,10 +660,12 @@ public final class MainActivity extends Activity {
       hintFor = direction;
       armed   = false;
       GradientDrawable.Orientation[] orientations = {GradientDrawable.Orientation.LEFT_RIGHT,
-                                          GradientDrawable.Orientation.RIGHT_LEFT,
-                                          GradientDrawable.Orientation.TOP_BOTTOM,
-                                          GradientDrawable.Orientation.BOTTOM_TOP};
-      hint.setBackground(new GradientDrawable(orientations[direction], new int[]{Ui.alpha(GLOW[direction], .8f), 0x80101010, 0x26000000}));
+                                                     GradientDrawable.Orientation.RIGHT_LEFT,
+                                                     GradientDrawable.Orientation.TOP_BOTTOM,
+                                                     GradientDrawable.Orientation.BOTTOM_TOP};
+      hint.setBackground(new GradientDrawable(orientations[direction], new int[]{Ui.alpha(GLOW[direction], .8f),
+                                                                                 0x80101010,
+                                                                                 0x26000000}));
       hintIcon.setImageResource(ICONS[direction]);
       hintText.setText(actionName(direction));
     }
@@ -983,17 +985,18 @@ public final class MainActivity extends Activity {
     setContentView(layout);
     look.execute(() -> {
       List<File> sorted = new ArrayList<>();
-      for (int side : new int[]{LEFT, RIGHT}) if (target(side, cardFolder) != null) sorted.add(target(side, cardFolder));
+      for (int side : new int[]{LEFT, RIGHT})
+        if (target(side, cardFolder) != null) sorted.add(target(side, cardFolder));
       int[] shown = {-1};
       List<List<Duplicates.Copy>> found = Duplicates.find(
           Sorter.photosIn(cardFolder, Arrays.asList(trashDir, android), subfolders(cardFolder)),
           sorted, () -> thisRequest != request, percent -> {
-        if (percent == shown[0]) return;
-        shown[0] = percent;
-        runOnUiThread(() -> {
-          if (thisRequest == request && copies == null) subtitle.setText("Comparing photos… " + percent + "%");
-        });
-      });
+            if (percent == shown[0]) return;
+            shown[0] = percent;
+            runOnUiThread(() -> {
+              if (thisRequest == request && copies == null) subtitle.setText("Comparing photos… " + percent + "%");
+            });
+          });
       if (found != null) runOnUiThread(() -> {
         if (thisRequest == request) showFound(layout, stage, found);
       });
@@ -1106,7 +1109,7 @@ public final class MainActivity extends Activity {
     tile.addView(state);
     tile.addView(ui.one(ui.text(copy.file.getName(), 14, ui.text, false)), new LinearLayout.LayoutParams(ui.dp(148), -2));
     tile.addView(ui.one(ui.text(copy.file.getParentFile().equals(folder) ? folder.getName() : name(copy.file.getParentFile()),
-        13, ui.dim, false)),
+            13, ui.dim, false)),
         new LinearLayout.LayoutParams(ui.dp(148), -2));
     tile.addView(ui.text(DateFormat.getMediumDateFormat(this).format(new java.util.Date(copy.date)), 13, ui.dim, false));
     tile.setContentDescription((copy.keep ? "Keep " : "Trash ") + name(copy.file));
