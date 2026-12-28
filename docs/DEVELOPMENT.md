@@ -48,6 +48,24 @@ sudo apt install python3-gi python3-gi-cairo gir1.2-rsvg-2.0   # only needed for
 It writes light mockups to `docs/screens/`, dark ones to `dark/`, wireframes to `wireframes/` and PNG copies to `png/`. Icons come from `res/drawable`, and the colours match `Ui.java`. Real screenshots are in `docs/screenshots/`; they use made-up pictures only.
 
 ## Releasing
-1. Raise `versionCode` and `versionName` in `AndroidManifest.xml`.
-2. Run `./build.sh` and try the app on a device.
-3. Attach `sidesort.apk` to a GitHub release. Never commit it.
+The version is in `version.txt` as `major.minor.patch`:
+
+- **major:** a big change, or one that needs the user to do something
+- **minor:** new features
+- **patch:** fixes only
+
+1. On a branch, raise the number in `version.txt`. Run `./build.sh` and try the app on a device.
+2. Merge the pull request into `main`. GitHub tests, builds and signs the app, and makes a draft release with the app attached (`.github/workflows/release.yml`).
+3. Check the draft under *Releases* on GitHub, then press *Publish*.
+
+Never commit the app file.
+
+### Signing on GitHub
+Only the maintainer sets this up, once. It stores the signing key as two encrypted secrets of the repository:
+
+```sh
+base64 -w0 ~/.local/share/sidesort-key/key.p12 | gh secret set SIDESORT_KEY -R sk-palani/sidesort
+gh secret set SIDESORT_KEY_PASS -R sk-palani/sidesort < ~/.local/share/sidesort-key/pass
+```
+
+GitHub never shows secrets again, so they are not a backup. The release stops if the key is missing or is not the SideSort key.

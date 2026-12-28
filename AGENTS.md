@@ -16,7 +16,7 @@ Read `docs/SPEC.md` before writing code: it holds the features and the safety ru
 4. Never put personal details, device serials, home folder paths or real photos in the code, tests, docs or screenshots.
 
 ## Signing key: never break these
-1. The key lives outside the repository (`~/.local/share/sidesort-key`). Never copy it in, print it, upload it or commit it.
+1. The key lives outside the repository (`~/.local/share/sidesort-key`). Never copy it in, print it, upload it or commit it. Only the maintainer may store it as a GitHub secret, for `release.yml`.
 2. Never replace it. An update signed with another key does not install over the app.
 3. Keep the app ID `io.github.sk_palani.sidesort`. Changing it would make a separate app, without the user's cards and settings.
 
