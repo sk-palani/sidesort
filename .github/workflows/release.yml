@@ -1,0 +1,86 @@
+name: Release
+
+# When version.txt changes on main: tests, builds and signs the app, then makes a DRAFT release with
+# the app attached. Check it, then press Publish on GitHub.
+#
+# Needs two repository secrets, set by the maintainer (docs/DEVELOPMENT.md): SIDESORT_KEY, SIDESORT_KEY_PASS.
+
+on:
+  push:
+    branches: [main]
+    paths: [version.txt]
+
+permissions:
+  contents: read
+
+concurrency: release
+
+env:
+  # Fingerprint of the certificate every SideSort release is signed with. It is public: each app file contains it.
+  # An app signed with another key does not install as an update, so the release stops if this differs.
+  CERT: 30e9385a814f1a73a31513431410a064f99c52c1ec90b5cf7e8e966f02622cfe
+
+jobs:
+  release:
+    name: Signed app
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # to create the draft release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat version.txt)
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::There is already a release v$version. Raise the number in version.txt."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install Pillow (makes the test pictures)
+        run: sudo apt-get update && sudo apt-get install -y python3-pil
+
+      - name: Get the build tools
+        run: ./get_tools.sh
+
+      - name: Test, build and sign
+        env:
+          SIDESORT_KEY: ${{ secrets.SIDESORT_KEY }}
+          SIDESORT_KEY_PASS: ${{ secrets.SIDESORT_KEY_PASS }}
+          SIDESORT_KEY_DIR: ${{ runner.temp }}/key
+        run: |
+          if [ -z "$SIDESORT_KEY" ] || [ -z "$SIDESORT_KEY_PASS" ]; then
+            echo "::error::The signing key secrets are missing. See Releasing in docs/DEVELOPMENT.md."
+            exit 1
+          fi
+          trap 'rm -rf "$SIDESORT_KEY_DIR"' EXIT
+          (umask 077; mkdir -p "$SIDESORT_KEY_DIR"
+           base64 -d <<< "$SIDESORT_KEY" > "$SIDESORT_KEY_DIR/key.p12"
+           printf '%s\n' "$SIDESORT_KEY_PASS" > "$SIDESORT_KEY_DIR/pass")
+          unset SIDESORT_KEY SIDESORT_KEY_PASS
+          PATH="/usr/bin:$PATH" ./build.sh
+
+      - name: Check the signature
+        run: |
+          export JAVA_HOME=$PWD/tools/jdk PATH=$PWD/tools/jdk/bin:$PATH
+          got=$(tools/build-tools/apksigner verify --print-certs sidesort.apk | sed -n 's/.*SHA-256 digest: //p')
+          if [ "$got" != "$CERT" ]; then
+            echo "::error::The app is not signed with the SideSort key"
+            exit 1
+          fi
+
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          mv sidesort.apk "SideSort-$VERSION.apk"
+          sha256sum "SideSort-$VERSION.apk" | tee SHA256SUMS
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --draft --title "SideSort $VERSION" --generate-notes "SideSort-$VERSION.apk" SHA256SUMS

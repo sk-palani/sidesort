@@ -5,6 +5,12 @@ set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 if [ -d tools/jdk ]; then export JAVA_HOME=$PWD/tools/jdk; export PATH=$JAVA_HOME/bin:$PATH; fi
 BT=$PWD/tools/build-tools SDK=$PWD/tools/android-30/android.jar
+# version.txt holds major.minor.patch. Android compares only the number made from it: 2.10.3 becomes 21003.
+VERSION=$(cat version.txt)
+if ! [[ $VERSION =~ ^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)$ ]]; then
+  echo "version.txt must hold a version such as 2.10.0, with the last two numbers below 100" >&2; exit 1
+fi
+CODE=$((BASH_REMATCH[1] * 10000 + BASH_REMATCH[2] * 100 + BASH_REMATCH[3]))
 rm -rf build; mkdir -p build/gen build/classes build/test build/dex build/tmp
 javac -Xlint:all -d build/test src/io/github/sk_palani/sidesort/files/*.java test/io/github/sk_palani/sidesort/files/*.java
 java -cp build/test io.github.sk_palani.sidesort.files.SorterTest build/tmp
@@ -12,7 +18,7 @@ mkdir build/pics; python3 -I test/make_pictures.py build/pics; java -cp build/te
 mkdir build/pics2; python3 -I test/make_pictures.py build/pics2; java -cp build/test io.github.sk_palani.sidesort.files.DuplicatesTest build/pics2
 if [ "${1:-}" = test ]; then echo "All tests passed"; exit 0; fi
 "$BT/aapt2" compile --dir res -o build/res.zip
-"$BT/aapt2" link -I "$SDK" --manifest AndroidManifest.xml --java build/gen -o build/raw.apk build/res.zip
+"$BT/aapt2" link -I "$SDK" --manifest AndroidManifest.xml --version-code "$CODE" --version-name "$VERSION" --java build/gen -o build/raw.apk build/res.zip
 javac -Xlint:-options -source 8 -target 8 -bootclasspath "$SDK:$BT/core-lambda-stubs.jar" -d build/classes build/gen/io/github/sk_palani/sidesort/R.java src/io/github/sk_palani/sidesort/*/*.java
 "$BT/d8" --release --min-api 29 --lib "$SDK" --output build/dex $(find build/classes -name '*.class')
 (cd build/dex && python3 -I -m zipfile -l ../raw.apk >/dev/null && python3 -I - <<'P'
