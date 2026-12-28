@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")"
 if [ -d tools/jdk ]; then export JAVA_HOME=$PWD/tools/jdk; export PATH=$JAVA_HOME/bin:$PATH; fi
-BT=$PWD/tools/build-tools SDK=$PWD/tools/android-30/android.jar
+BUILD_TOOLS=$PWD/tools/build-tools SDK=$PWD/tools/android-30/android.jar
 # version.txt holds major.minor.patch. Android compares only the number made from it: 2.10.3 becomes 21003.
 VERSION=$(cat version.txt)
 if ! [[ $VERSION =~ ^(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]?)$ ]]; then
@@ -17,16 +17,16 @@ java -cp build/test io.github.sk_palani.sidesort.files.SorterTest build/tmp
 mkdir build/pics; python3 -I test/make_pictures.py build/pics; java -cp build/test io.github.sk_palani.sidesort.files.RatingTest build/pics
 mkdir build/pics2; python3 -I test/make_pictures.py build/pics2; java -cp build/test io.github.sk_palani.sidesort.files.DuplicatesTest build/pics2
 if [ "${1:-}" = test ]; then echo "All tests passed"; exit 0; fi
-"$BT/aapt2" compile --dir res -o build/res.zip
-"$BT/aapt2" link -I "$SDK" --manifest AndroidManifest.xml --version-code "$CODE" --version-name "$VERSION" --java build/gen -o build/raw.apk build/res.zip
-javac -Xlint:-options -source 8 -target 8 -bootclasspath "$SDK:$BT/core-lambda-stubs.jar" -d build/classes build/gen/io/github/sk_palani/sidesort/R.java src/io/github/sk_palani/sidesort/*/*.java
-"$BT/d8" --release --min-api 29 --lib "$SDK" --output build/dex $(find build/classes -name '*.class')
-(cd build/dex && python3 -I -m zipfile -l ../raw.apk >/dev/null && python3 -I - <<'P'
+"$BUILD_TOOLS/aapt2" compile --dir res -o build/res.zip
+"$BUILD_TOOLS/aapt2" link -I "$SDK" --manifest AndroidManifest.xml --version-code "$CODE" --version-name "$VERSION" --java build/gen -o build/raw.apk build/res.zip
+javac -Xlint:-options -source 8 -target 8 -bootclasspath "$SDK:$BUILD_TOOLS/core-lambda-stubs.jar" -d build/classes build/gen/io/github/sk_palani/sidesort/R.java src/io/github/sk_palani/sidesort/*/*.java
+"$BUILD_TOOLS/d8" --release --min-api 29 --lib "$SDK" --output build/dex $(find build/classes -name '*.class')
+(cd build/dex && python3 -I -m zipfile -l ../raw.apk >/dev/null && python3 -I - <<'PYTHON'
 import zipfile
-with zipfile.ZipFile("../raw.apk","a",zipfile.ZIP_DEFLATED) as z: z.write("classes.dex")
-P
+with zipfile.ZipFile("../raw.apk","a",zipfile.ZIP_DEFLATED) as apk: apk.write("classes.dex")
+PYTHON
 )
-"$BT/zipalign" -f 4 build/raw.apk build/aligned.apk
+"$BUILD_TOOLS/zipalign" -f 4 build/raw.apk build/aligned.apk
 # The signing key lives outside the repository and must never be committed. Keep a backup:
 # an update only installs over the app if it is signed with the same key.
 KEY=${SIDESORT_KEY_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/sidesort-key}
@@ -37,7 +37,7 @@ if [ ! -f "$KEY/key.p12" ]; then
    keytool -genkeypair -keystore "$KEY/key.p12" -storetype PKCS12 -alias app -keyalg RSA -keysize 3072 \
      -validity 10000 -dname "CN=SideSort" -storepass:file "$KEY/pass")
 fi
-"$BT/apksigner" sign --ks "$KEY/key.p12" --ks-pass "file:$KEY/pass" --out sidesort.apk build/aligned.apk
-"$BT/apksigner" verify --verbose sidesort.apk | head -5
-"$BT/aapt2" dump badging sidesort.apk | grep -E '^package|permission|launchable'
+"$BUILD_TOOLS/apksigner" sign --ks "$KEY/key.p12" --ks-pass "file:$KEY/pass" --out sidesort.apk build/aligned.apk
+"$BUILD_TOOLS/apksigner" verify --verbose sidesort.apk | head -5
+"$BUILD_TOOLS/aapt2" dump badging sidesort.apk | grep -E '^package|permission|launchable'
 sha256sum sidesort.apk

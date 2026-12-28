@@ -1,0 +1,22 @@
+# Layout of the Java code. IntelliJ IDEA reads this file, so every computer formats the code the same way.
+root = true
+
+[*.java]
+charset = utf-8
+indent_style = space
+indent_size = 2
+tab_width = 2
+ij_continuation_indent_size = 4
+
+# Declarations, assignments and fields line up in columns
+ij_java_align_consecutive_variable_declarations = true
+ij_java_align_consecutive_assignments = true
+ij_java_align_group_field_declarations = true
+ij_java_align_multiline_array_initializer_expression = true
+ij_java_array_initializer_wrap = on_every_item
+
+# Imports: javax, java, modules, everything else, static. "|" is an empty line
+ij_java_imports_layout = javax.**, java.**, |, @*, |, *, |, $*
+ij_java_keep_blank_lines_between_imports = true
+ij_java_class_count_to_use_import_on_demand = 5
+ij_java_names_count_to_use_import_on_demand = 3

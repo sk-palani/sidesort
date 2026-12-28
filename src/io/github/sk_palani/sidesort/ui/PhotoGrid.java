@@ -1,14 +1,14 @@
 package io.github.sk_palani.sidesort.ui;
 
-import android.content.Context;
-import android.view.MotionEvent;
-import android.widget.GridView;
-
 import java.io.File;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+
+import android.content.Context;
+import android.view.MotionEvent;
+import android.widget.GridView;
 
 /**
  * Thumbnails. Press and hold, then drag, to select; swipe a selected photo sideways to act on all selected.
@@ -23,8 +23,8 @@ final class PhotoGrid extends GridView {
     public void run() {
       if (mode != SELECTING) return;
       int edge = getHeight() / 8, step = Math.max(1, getHeight() / 100);
-      if (y < edge) scrollListBy(-step);
-      else if (y > getHeight() - edge) scrollListBy(step);
+      if (touchY < edge) scrollListBy(-step);
+      else if (touchY > getHeight() - edge) scrollListBy(step);
       selectTo();
       postOnAnimation(this);
     }
@@ -33,26 +33,26 @@ final class PhotoGrid extends GridView {
   boolean    swipes = true, tapSelects;
   private Set<File> before = new LinkedHashSet<>();
   private int       mode, anchor, downItem;
-  private float downX, downY, x, y;
+  private float downX, downY, touchX, touchY;
   private boolean adding;
 
-  PhotoGrid(Context c, Listener l) {
-    super(c);
-    listener = l;
+  PhotoGrid(Context context, Listener gridListener) {
+    super(context);
+    listener = gridListener;
     slop     = (int) (16 * getResources().getDisplayMetrics().density);
-    setOnItemClickListener((p, v, i, id) -> {
+    setOnItemClickListener((parent, view, index, id) -> {
       if (selected.isEmpty() && !tapSelects) {
-        listener.onOpen(i);
+        listener.onOpen(index);
         return;
       }
-      File f = items.get(i);
-      if (!selected.remove(f)) selected.add(f);
+      File file = items.get(index);
+      if (!selected.remove(file)) selected.add(file);
       listener.onSelection();
     });
-    setOnItemLongClickListener((p, v, i, id) -> {
+    setOnItemLongClickListener((parent, view, index, id) -> {
       mode   = SELECTING;
-      anchor = i;
-      adding = !selected.contains(items.get(i));
+      anchor = index;
+      adding = !selected.contains(items.get(index));
       before = new LinkedHashSet<>(selected);
       selectTo();
       postOnAnimation(edgeScroll);
@@ -61,12 +61,12 @@ final class PhotoGrid extends GridView {
   }
 
   private void selectTo() {
-    int to = pointToPosition((int) x, (int) y);
+    int to = pointToPosition((int) touchX, (int) touchY);
     if (to == INVALID_POSITION) return;
     Set<File> now = new LinkedHashSet<>(before);
-    for (int i = Math.min(anchor, to); i <= Math.max(anchor, to) && i < items.size(); i++)
-      if (adding) now.add(items.get(i));
-      else now.remove(items.get(i));
+    for (int index = Math.min(anchor, to); index <= Math.max(anchor, to) && index < items.size(); index++)
+      if (adding) now.add(items.get(index));
+      else now.remove(items.get(index));
     if (now.equals(selected)) return;
     selected.clear();
     selected.addAll(now);
@@ -74,37 +74,37 @@ final class PhotoGrid extends GridView {
   }
 
   private int direction() {
-    return x < downX ? PhotoView.LEFT : PhotoView.RIGHT;
+    return touchX < downX ? PhotoView.LEFT : PhotoView.RIGHT;
   }
 
   private float progress() {
-    return Math.abs(x - downX) / (getWidth() / 5f);
+    return Math.abs(touchX - downX) / (getWidth() / 5f);
   }
 
-  private void cancelSuper(MotionEvent e) {
-    MotionEvent c = MotionEvent.obtain(e);
-    c.setAction(MotionEvent.ACTION_CANCEL);
-    super.dispatchTouchEvent(c);
-    c.recycle();
+  private void cancelSuper(MotionEvent event) {
+    MotionEvent cancelled = MotionEvent.obtain(event);
+    cancelled.setAction(MotionEvent.ACTION_CANCEL);
+    super.dispatchTouchEvent(cancelled);
+    cancelled.recycle();
   }
 
   @Override
-  public boolean dispatchTouchEvent(MotionEvent e) {
-    x = e.getX();
-    y = e.getY();
-    switch (e.getActionMasked()) {
+  public boolean dispatchTouchEvent(MotionEvent event) {
+    touchX = event.getX();
+    touchY = event.getY();
+    switch (event.getActionMasked()) {
       case MotionEvent.ACTION_DOWN:
         mode = IDLE;
-        downX = x;
-        downY = y;
-        downItem = pointToPosition((int) x, (int) y);
+        downX = touchX;
+        downY = touchY;
+        downItem = pointToPosition((int) touchX, (int) touchY);
         break;
       case MotionEvent.ACTION_MOVE:
         if (mode == IDLE && swipes && isEnabled() && downItem >= 0 && downItem < items.size()
             && selected.contains(items.get(downItem))
-            && Math.abs(x - downX) > slop && Math.abs(x - downX) > 2 * Math.abs(y - downY)) {
+            && Math.abs(touchX - downX) > slop && Math.abs(touchX - downX) > 2 * Math.abs(touchY - downY)) {
           mode = SWIPING;
-          cancelSuper(e);
+          cancelSuper(event);
         }
         if (mode == SWIPING) listener.onDrag(direction(), progress());
         if (mode != IDLE) return true;
@@ -114,20 +114,20 @@ final class PhotoGrid extends GridView {
         int was = mode;
         mode = IDLE;
         if (was == SELECTING) {
-          cancelSuper(e);
+          cancelSuper(event);
           return true;
         }
         if (was == SWIPING) {
           listener.onDrag(PhotoView.NONE, 0);
-          int d = direction();
-          if (progress() >= 1 && e.getActionMasked() == MotionEvent.ACTION_UP) listener.onSwipe(d);
+          int direction = direction();
+          if (progress() >= 1 && event.getActionMasked() == MotionEvent.ACTION_UP) listener.onSwipe(direction);
           return true;
         }
         break;
       default:
         if (mode != IDLE) return true;
     }
-    return super.dispatchTouchEvent(e);
+    return super.dispatchTouchEvent(event);
   }
 
   interface Listener {

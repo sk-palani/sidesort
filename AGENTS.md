@@ -7,6 +7,7 @@ Read `docs/SPEC.md` before writing code: it holds the features and the safety ru
 - After each change, run `./build.sh`. It runs every test, then builds. Fix failures before moving on.
 - File handling goes in the `files` package, screens in `ui`. Keep `files` free of Android classes, so it builds and tests on a computer, and make only what `ui` needs `public`.
 - Plain Java and the Android SDK only. No libraries, no Gradle. Ask the maintainer before adding a dependency.
+- Names say what a thing is: `photo`, `index`, `exception`. No single-letter names, not even in loops, lambdas, tests or scripts. `config/checkstyle.xml` checks this for Java; add no new warnings.
 - If the spec is unclear, choose the safer behaviour and leave a `// DECISION:` comment.
 
 ## AI policy: never break these

@@ -1,7 +1,6 @@
 package io.github.sk_palani.sidesort.files;
 
-import org.xml.sax.InputSource;
-
+import javax.xml.parsers.DocumentBuilderFactory;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -10,7 +9,8 @@ import java.nio.file.Files;
 import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import javax.xml.parsers.DocumentBuilderFactory;
+
+import org.xml.sax.InputSource;
 
 /**
  * Star ratings in the standard XMP form other photo programs read. An existing .xmp file is updated; otherwise a JPEG
@@ -19,8 +19,8 @@ import javax.xml.parsers.DocumentBuilderFactory;
  */
 public final class Rating {
   static final         String NEW = "new"; // undo note: there was no rating and no .xmp file before
-  private static final String NS  = "http://ns.adobe.com/xap/1.0/", RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
-  private static final byte[] HEAD        = (NS + "\0").getBytes(StandardCharsets.US_ASCII);
+  private static final String XMP = "http://ns.adobe.com/xap/1.0/", RDF = "http://www.w3.org/1999/02/22-rdf-syntax-ns#";
+  private static final byte[] HEAD        = (XMP + "\0").getBytes(StandardCharsets.US_ASCII);
   private static final int    MAX_SEGMENT = 65533, BIG = 16 << 20;
   private static final String EMPTY = ("<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF xmlns:rdf=\"" + RDF
       + "\"><rdf:Description rdf:about=\"\"/></rdf:RDF></x:xmpmeta>").replaceAll("\\s+", "");
@@ -32,10 +32,11 @@ public final class Rating {
 
   static List<File> sidecars(Sorter.Dir dir, File photo) {
     List<File> out = new ArrayList<>();
-    for (String n : dir.group(Sorter.stem(photo.getName()))) {
-      File f = new File(dir.dir, n);
-      if ((n.equalsIgnoreCase(Sorter.stem(photo.getName()) + ".xmp") || n.equalsIgnoreCase(photo.getName() + ".xmp")) && f.isFile())
-        out.add(f);
+    for (String name : dir.group(Sorter.stem(photo.getName()))) {
+      File file = new File(dir.dir, name);
+      if ((name.equalsIgnoreCase(Sorter.stem(photo.getName()) + ".xmp")
+          || name.equalsIgnoreCase(photo.getName() + ".xmp")) && file.isFile())
+        out.add(file);
     }
     return out;
   }
@@ -45,33 +46,33 @@ public final class Rating {
    */
   public static int read(Sorter.Dir dir, File photo) {
     try {
-      for (File s : sidecars(dir, photo)) {
-        Integer r = find(load(s));
-        if (r != null) return stars(r);
+      for (File sidecar : sidecars(dir, photo)) {
+        Integer rating = find(load(sidecar));
+        if (rating != null) return stars(rating);
       }
-      Jpeg    j = Jpeg.parse(photo);
-      Integer r = j == null || j.xmpAt < 0 ? null : find(j.packet);
-      return r == null ? 0 : stars(r);
-    } catch (IOException | RuntimeException e) {
+      Jpeg    jpeg   = Jpeg.parse(photo);
+      Integer rating = jpeg == null || jpeg.xmpAt < 0 ? null : find(jpeg.packet);
+      return rating == null ? 0 : stars(rating);
+    } catch (IOException | RuntimeException exception) {
       return 0;
     }
   }
 
-  private static int stars(int r) {
-    return Math.max(0, Math.min(5, r));
+  private static int stars(int rating) {
+    return Math.max(0, Math.min(5, rating));
   }
 
-  private static String load(File f) throws IOException {
-    if (f.length() > BIG) throw new IOException(f.getName() + " is too large to edit");
-    return decode(Files.readAllBytes(f.toPath()), f.getName());
+  private static String load(File file) throws IOException {
+    if (file.length() > BIG) throw new IOException(file.getName() + " is too large to edit");
+    return decode(Files.readAllBytes(file.toPath()), file.getName());
   }
 
   // ---- Comparing pictures, whatever their rating ----
 
-  private static String decode(byte[] b, String name) throws IOException {
+  private static String decode(byte[] bytes, String name) throws IOException {
     try {
-      return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(b)).toString();
-    } catch (CharacterCodingException e) {
+      return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+    } catch (CharacterCodingException exception) {
       throw new IOException(name + " could not be read, so it was left alone");
     }
   }
@@ -79,20 +80,21 @@ public final class Rating {
   /**
    * The XMP text without its rating, padding or spacing; empty if it held nothing but a rating.
    */
-  private static String withoutRating(String x) {
-    for (String p : prefixes(x, NS)) {
-      String q = Pattern.quote(p);
-      x = x.replaceAll("\\s" + q + ":Rating\\s*=\\s*(\"[^\"<]*\"|'[^'<]*')", " ").replaceAll("<" + q + ":Rating(?:\\s[^>/]*)?>[^<]*</" + q + ":Rating\\s*>", "")
-          .replaceAll("xmlns:" + q + "\\s*=\\s*[\"']" + Pattern.quote(NS) + "[\"']", "");
+  private static String withoutRating(String xmp) {
+    for (String prefix : prefixes(xmp, XMP)) {
+      String quoted = Pattern.quote(prefix);
+      xmp = xmp.replaceAll("\\s" + quoted + ":Rating\\s*=\\s*(\"[^\"<]*\"|'[^'<]*')", " ")
+          .replaceAll("<" + quoted + ":Rating(?:\\s[^>/]*)?>[^<]*</" + quoted + ":Rating\\s*>", "")
+          .replaceAll("xmlns:" + quoted + "\\s*=\\s*[\"']" + Pattern.quote(XMP) + "[\"']", "");
     }
-    x = x.replaceAll("<\\?xpacket[^>]*\\?>", "").replaceAll("[\\s\\x00\uFEFF]+", "");
-    return x.replaceAll("(?:/>|></rdf:Description>)", "/>").equals(EMPTY) ? "" : x;
+    xmp = xmp.replaceAll("<\\?xpacket[^>]*\\?>", "").replaceAll("[\\s\\x00\uFEFF]+", "");
+    return xmp.replaceAll("(?:/>|></rdf:Description>)", "/>").equals(EMPTY) ? "" : xmp;
   }
 
-  private static Jpeg header(File f) {
+  private static Jpeg header(File photo) {
     try {
-      return Jpeg.parse(f);
-    } catch (IOException | RuntimeException e) {
+      return Jpeg.parse(photo);
+    } catch (IOException | RuntimeException exception) {
       return null;
     } // then the whole file is compared
   }
@@ -100,95 +102,96 @@ public final class Rating {
   /**
    * Size without the XMP part. Equal pictures always have equal sizes here.
    */
-  static long pictureSize(File f) throws IOException {
-    if (!f.isFile() || f.length() == 0) throw new IOException("Not a readable file");
-    Jpeg j = header(f);
-    return f.length() - (j == null || j.xmpAt < 0 ? 0 : j.xmpLen);
+  static long pictureSize(File photo) throws IOException {
+    if (!photo.isFile() || photo.length() == 0) throw new IOException("Not a readable file");
+    Jpeg jpeg = header(photo);
+    return photo.length() - (jpeg == null || jpeg.xmpAt < 0 ? 0 : jpeg.xmpLen);
   }
 
   /**
    * Equal for two files only if every byte is the same, apart from the rating inside a JPEG.
    */
-  static String pictureKey(File f) throws IOException {
-    Jpeg                        j = header(f);
-    java.security.MessageDigest h;
+  static String pictureKey(File photo) throws IOException {
+    Jpeg                        jpeg = header(photo);
+    java.security.MessageDigest digest;
     try {
-      h = java.security.MessageDigest.getInstance("SHA-256");
-    } catch (java.security.NoSuchAlgorithmException e) {
-      throw new IOException(e);
+      digest = java.security.MessageDigest.getInstance("SHA-256");
+    } catch (java.security.NoSuchAlgorithmException exception) {
+      throw new IOException(exception);
     }
-    long n = 0;
-    try (InputStream in = new FileInputStream(f)) {
-      byte[] b     = new byte[1 << 16];
-      long   until = j == null || j.xmpAt < 0 ? Long.MAX_VALUE : j.xmpAt;
+    long position = 0;
+    try (InputStream in = new FileInputStream(photo)) {
+      byte[] buffer = new byte[1 << 16];
+      long   until  = jpeg == null || jpeg.xmpAt < 0 ? Long.MAX_VALUE : jpeg.xmpAt;
       while (true) {
-        int r = in.read(b, 0, (int) Math.min(b.length, until - n));
-        if (r < 0) break;
-        h.update(b, 0, r);
-        n += r;
-        if (n == until) {
-          skip(in, j.xmpLen);
+        int count = in.read(buffer, 0, (int) Math.min(buffer.length, until - position));
+        if (count < 0) break;
+        digest.update(buffer, 0, count);
+        position += count;
+        if (position == until) {
+          skip(in, jpeg.xmpLen);
           until = Long.MAX_VALUE;
         }
       }
     }
-    h.update(("\n" + n + "\n" + (j == null || j.xmpAt < 0 ? "" : withoutRating(j.packet))).getBytes(StandardCharsets.UTF_8));
-    StringBuilder s = new StringBuilder();
-    for (byte x : h.digest()) s.append(String.format("%02x", x));
-    return s.toString();
+    digest.update(("\n" + position + "\n"
+        + (jpeg == null || jpeg.xmpAt < 0 ? "" : withoutRating(jpeg.packet))).getBytes(StandardCharsets.UTF_8));
+    StringBuilder hex = new StringBuilder();
+    for (byte value : digest.digest()) hex.append(String.format("%02x", value));
+    return hex.toString();
   }
 
   // ---- XMP text: only the rating changes, every other character stays ----
 
-  private static Set<String> prefixes(String x, String ns) {
-    Set<String> out = new LinkedHashSet<>();
-    Matcher     m   = Pattern.compile("xmlns:([\\w.-]+)\\s*=\\s*[\"']" + Pattern.quote(ns) + "[\"']").matcher(x);
-    while (m.find()) out.add(m.group(1));
+  private static Set<String> prefixes(String xmp, String namespace) {
+    Set<String> out     = new LinkedHashSet<>();
+    Matcher     matcher = Pattern.compile("xmlns:([\\w.-]+)\\s*=\\s*[\"']" + Pattern.quote(namespace) + "[\"']").matcher(xmp);
+    while (matcher.find()) out.add(matcher.group(1));
     return out;
   }
 
-  private static Matcher attribute(String x, String p) {
-    return Pattern.compile("(\\s" + Pattern.quote(p) + ":Rating\\s*=\\s*[\"'])([^\"'<]*)").matcher(x);
+  private static Matcher attribute(String xmp, String prefix) {
+    return Pattern.compile("(\\s" + Pattern.quote(prefix) + ":Rating\\s*=\\s*[\"'])([^\"'<]*)").matcher(xmp);
   }
 
-  private static Matcher element(String x, String p) {
-    return Pattern.compile("(<" + Pattern.quote(p) + ":Rating(?:\\s[^>/]*)?>)([^<]*)(?=</)").matcher(x);
+  private static Matcher element(String xmp, String prefix) {
+    return Pattern.compile("(<" + Pattern.quote(prefix) + ":Rating(?:\\s[^>/]*)?>)([^<]*)(?=</)").matcher(xmp);
   }
 
-  static Integer find(String x) {
-    for (String p : prefixes(x, NS))
-      for (Matcher m : new Matcher[]{attribute(x, p), element(x, p)})
-        if (m.find())
+  static Integer find(String xmp) {
+    for (String prefix : prefixes(xmp, XMP))
+      for (Matcher matcher : new Matcher[]{attribute(xmp, prefix), element(xmp, prefix)})
+        if (matcher.find())
           try {
-            return (int) Math.floor(Double.parseDouble(m.group(2).trim()));
-          } catch (NumberFormatException e) {
+            return (int) Math.floor(Double.parseDouble(matcher.group(2).trim()));
+          } catch (NumberFormatException exception) {
             return null;
           }
     return null;
   }
 
-  static String edit(String x, int stars, String name) throws IOException {
+  static String edit(String xmp, int stars, String name) throws IOException {
     String out = null;
-    for (String p : prefixes(x, NS)) {
-      for (Matcher m : new Matcher[]{attribute(x, p), element(x, p)})
-        if (out == null && m.find())
-          out = x.substring(0, m.start(2)) + stars + x.substring(m.end(2));
+    for (String prefix : prefixes(xmp, XMP)) {
+      for (Matcher matcher : new Matcher[]{attribute(xmp, prefix), element(xmp, prefix)})
+        if (out == null && matcher.find())
+          out = xmp.substring(0, matcher.start(2)) + stars + xmp.substring(matcher.end(2));
     }
-    if (out == null) for (String r : prefixes(x, RDF)) {
-      Matcher m = Pattern.compile("<" + Pattern.quote(r) + ":Description(?=[\\s/>])").matcher(x);
-      if (!m.find()) continue;
-      String tag = x.substring(m.start(), tagEnd(x, m.end())), use = null;
-      for (String p : prefixes(tag, NS)) use = p;
+    if (out == null) for (String rdfPrefix : prefixes(xmp, RDF)) {
+      Matcher description = Pattern.compile("<" + Pattern.quote(rdfPrefix) + ":Description(?=[\\s/>])").matcher(xmp);
+      if (!description.find()) continue;
+      String tag = xmp.substring(description.start(), tagEnd(xmp, description.end())), use = null;
+      for (String prefix : prefixes(tag, XMP)) use = prefix;
       String add = "";
       if (use == null) {
         use = "xmp";
-        for (int i = 1; Pattern.compile("xmlns:" + use + "\\s*=").matcher(tag).find(); i++) use = "xmp" + i;
-        add = " xmlns:" + use + "=\"" + NS + "\"";
+        for (int number = 1; Pattern.compile("xmlns:" + use + "\\s*=").matcher(tag).find(); number++) use = "xmp" + number;
+        add = " xmlns:" + use + "=\"" + XMP + "\"";
       }
-      out = x.substring(0, m.end()) + add + " " + use + ":Rating=\"" + stars + "\"" + x.substring(m.end());
+      out = xmp.substring(0, description.end()) + add + " " + use + ":Rating=\"" + stars + "\"" + xmp.substring(description.end());
       break;
     }
-    if (out == null || !wellFormed(x) || !wellFormed(out) || find(out) == null || find(out) != stars)
+    if (out == null || !wellFormed(xmp) || !wellFormed(out) || find(out) == null || find(out) != stars)
       throw new IOException(name + " is not a normal XMP file, so it was left alone");
     return out;
   }
@@ -196,36 +199,36 @@ public final class Rating {
   /**
    * End of a start tag, skipping any > inside quotes.
    */
-  private static int tagEnd(String x, int i) {
-    for (char q = 0; i < x.length(); i++) {
-      char c = x.charAt(i);
-      if (q != 0) {
-        if (c == q) q = 0;
-      } else if (c == '"' || c == '\'') q = c;
-      else if (c == '>') return i;
+  private static int tagEnd(String xmp, int index) {
+    for (char quote = 0; index < xmp.length(); index++) {
+      char character = xmp.charAt(index);
+      if (quote != 0) {
+        if (character == quote) quote = 0;
+      } else if (character == '"' || character == '\'') quote = character;
+      else if (character == '>') return index;
     }
-    return x.length();
+    return xmp.length();
   }
 
-  private static boolean wellFormed(String x) {
-    if (x.contains("<!DOCTYPE")) return false;
-    int a = x.indexOf('<'), b = x.lastIndexOf('>');
-    if (a < 0 || b < a) return false;
+  private static boolean wellFormed(String xmp) {
+    if (xmp.contains("<!DOCTYPE")) return false;
+    int start = xmp.indexOf('<'), end = xmp.lastIndexOf('>');
+    if (start < 0 || end < start) return false;
     try {
-      DocumentBuilderFactory f = DocumentBuilderFactory.newInstance();
-      f.setNamespaceAware(true);
-      javax.xml.parsers.DocumentBuilder d = f.newDocumentBuilder();
-      d.setErrorHandler(null);
-      d.parse(new InputSource(new StringReader(x.substring(a, b + 1))));
+      DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+      factory.setNamespaceAware(true);
+      javax.xml.parsers.DocumentBuilder builder = factory.newDocumentBuilder();
+      builder.setErrorHandler(null);
+      builder.parse(new InputSource(new StringReader(xmp.substring(start, end + 1))));
       return true;
-    } catch (Exception e) {
+    } catch (Exception exception) {
       return false;
     }
   }
 
   private static String fresh(int stars) {
     return "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n <rdf:RDF xmlns:rdf=\"" + RDF + "\">\n  <rdf:Description rdf:about=\"\" xmlns:xmp=\""
-        + NS + "\" xmp:Rating=\"" + stars + "\"/>\n </rdf:RDF>\n</x:xmpmeta>\n";
+        + XMP + "\" xmp:Rating=\"" + stars + "\"/>\n </rdf:RDF>\n</x:xmpmeta>\n";
   }
 
   // ---- Writing ----
@@ -240,37 +243,37 @@ public final class Rating {
     if (old == stars) return null;
     if (!cars.isEmpty()) {
       List<byte[]> next = new ArrayList<>();
-      for (File c : cars) next.add(edit(load(c), stars, c.getName()).getBytes(StandardCharsets.UTF_8));
-      for (int i = 0; i < cars.size(); i++) {
-        byte[] b = next.get(i);
-        File   c = cars.get(i), t = temp(c);
+      for (File sidecar : cars) next.add(edit(load(sidecar), stars, sidecar.getName()).getBytes(StandardCharsets.UTF_8));
+      for (int index = 0; index < cars.size(); index++) {
+        byte[] bytes   = next.get(index);
+        File   sidecar = cars.get(index), temporary = temp(sidecar);
         try {
-          try (FileOutputStream o = new FileOutputStream(t)) {
-            o.write(b);
-            o.getFD().sync();
+          try (FileOutputStream output = new FileOutputStream(temporary)) {
+            output.write(bytes);
+            output.getFD().sync();
           }
-          if (!Arrays.equals(Files.readAllBytes(t.toPath()), b))
-            throw new IOException("Could not save " + c.getName());
-          replace(t, c);
+          if (!Arrays.equals(Files.readAllBytes(temporary.toPath()), bytes))
+            throw new IOException("Could not save " + sidecar.getName());
+          replace(temporary, sidecar);
         } finally {
-          t.delete();
+          temporary.delete();
         }
       }
       return Integer.toString(old);
     }
     if (writeJpeg(photo, stars)) return Integer.toString(old);
-    File c = new File(dir.dir, Sorter.stem(photo.getName()) + ".xmp"), t = temp(c);
+    File sidecar = new File(dir.dir, Sorter.stem(photo.getName()) + ".xmp"), temporary = temp(sidecar);
     try {
-      if (c.exists()) throw new IOException("Could not create " + c.getName());
-      try (FileOutputStream o = new FileOutputStream(t)) {
-        o.write(fresh(stars).getBytes(StandardCharsets.UTF_8));
-        o.getFD().sync();
+      if (sidecar.exists()) throw new IOException("Could not create " + sidecar.getName());
+      try (FileOutputStream output = new FileOutputStream(temporary)) {
+        output.write(fresh(stars).getBytes(StandardCharsets.UTF_8));
+        output.getFD().sync();
       }
-      replace(t, c);
+      replace(temporary, sidecar);
     } finally {
-      t.delete();
+      temporary.delete();
     }
-    dir.add(c.getName());
+    dir.add(sidecar.getName());
     return old == 0 ? NEW : Integer.toString(old);
   }
 
@@ -289,143 +292,145 @@ public final class Rating {
     write(dir, photo, note.equals(NEW) ? 0 : Integer.parseInt(note));
   }
 
-  private static File temp(File f) {
-    return new File(f.getParentFile(), "." + f.getName() + ".psort.tmp");
+  private static File temp(File file) {
+    return new File(file.getParentFile(), "." + file.getName() + ".psort.tmp");
   }
 
-  private static void replace(File t, File f) throws IOException {
-    long n = t.length();
-    if (!t.renameTo(f) || f.length() != n) throw new IOException("Could not save " + f.getName());
+  private static void replace(File temporary, File original) throws IOException {
+    long size = temporary.length();
+    if (!temporary.renameTo(original) || original.length() != size) throw new IOException("Could not save " + original.getName());
   }
 
   // ---- JPEG ----
 
-  private static boolean starts(byte[] d, byte[] p) {
-    if (d.length < p.length) return false;
-    for (int i = 0; i < p.length; i++) if (d[i] != p[i]) return false;
+  private static boolean starts(byte[] data, byte[] beginning) {
+    if (data.length < beginning.length) return false;
+    for (int index = 0; index < beginning.length; index++) if (data[index] != beginning[index]) return false;
     return true;
   }
 
   /**
    * False if this is not a JPEG that can safely hold the rating; nothing has been changed then.
    */
-  private static boolean writeJpeg(File f, int stars) throws IOException {
-    Jpeg   j;
-    String x;
+  private static boolean writeJpeg(File photo, int stars) throws IOException {
+    Jpeg   jpeg;
+    String xmp;
     try {
-      j = Jpeg.parse(f);
-      if (j == null) return false;
-      x = j.xmpAt >= 0 ? edit(j.packet, stars, f.getName())
+      jpeg = Jpeg.parse(photo);
+      if (jpeg == null) return false;
+      xmp = jpeg.xmpAt >= 0 ? edit(jpeg.packet, stars, photo.getName())
           : "<?xpacket begin=\"\uFEFF\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n" + fresh(stars) + spaces(1024) + "\n<?xpacket end=\"w\"?>";
-    } catch (IOException e) {
+    } catch (IOException exception) {
       return false;
     }
-    byte[] seg = segment(x, j.fixedSize ? j.xmpLen : -1, j.xmpLen);
+    byte[] seg = segment(xmp, jpeg.fixedSize ? jpeg.xmpLen : -1, jpeg.xmpLen);
     if (seg == null) return false;
-    int  at   = j.xmpAt >= 0 ? j.xmpAt : j.insertAt, oldLen = j.xmpAt >= 0 ? j.xmpLen : 0;
-    long date = f.lastModified();
-    File t    = temp(f);
+    int  at        = jpeg.xmpAt >= 0 ? jpeg.xmpAt : jpeg.insertAt, oldLen = jpeg.xmpAt >= 0 ? jpeg.xmpLen : 0;
+    long date      = photo.lastModified();
+    File temporary = temp(photo);
     try {
-      try (InputStream in = new BufferedInputStream(new FileInputStream(f), 1 << 16); FileOutputStream o = new FileOutputStream(t)) {
-        copy(in, o, at);
-        o.write(seg);
+      try (InputStream in = new BufferedInputStream(new FileInputStream(photo), 1 << 16);
+          FileOutputStream output = new FileOutputStream(temporary)) {
+        copy(in, output, at);
+        output.write(seg);
         skip(in, oldLen);
-        copy(in, o, Long.MAX_VALUE);
-        o.getFD().sync();
+        copy(in, output, Long.MAX_VALUE);
+        output.getFD().sync();
       }
-      Jpeg n = Jpeg.parse(t);
-      if (n == null || n.xmpAt != at || n.xmpLen != seg.length || find(n.packet) == null || find(n.packet) != stars
-          || t.length() != f.length() - oldLen + seg.length || !sameOutside(f, t, at, oldLen, seg.length))
+      Jpeg saved = Jpeg.parse(temporary);
+      if (saved == null || saved.xmpAt != at || saved.xmpLen != seg.length || find(saved.packet) == null || find(saved.packet) != stars
+          || temporary.length() != photo.length() - oldLen + seg.length || !sameOutside(photo, temporary, at, oldLen, seg.length))
         throw new IOException("The rating could not be saved safely, so the photo was left alone");
-      t.setLastModified(date);
-      replace(t, f);
+      temporary.setLastModified(date);
+      replace(temporary, photo);
       return true;
     } finally {
-      t.delete();
+      temporary.delete();
     }
   }
 
   /**
    * Builds the XMP part. Its size always changes a little if it may, so sync programs notice the edit.
    */
-  private static byte[] segment(String x, int exact, int old) {
-    int end = x.lastIndexOf("<?xpacket end");
-    if (end < 0) end = x.length();
+  private static byte[] segment(String xmp, int exact, int old) {
+    int end = xmp.lastIndexOf("<?xpacket end");
+    if (end < 0) end = xmp.length();
     int body = end;
-    while (body > 0 && " \n\r\t".indexOf(x.charAt(body - 1)) >= 0) body--;
-    String head  = x.substring(0, body), pad = x.substring(body, end), tail = x.substring(end);
+    while (body > 0 && " \n\r\t".indexOf(xmp.charAt(body - 1)) >= 0) body--;
+    String head  = xmp.substring(0, body), pad = xmp.substring(body, end), tail = xmp.substring(end);
     int    fixed = 4 + HEAD.length + utf8(head) + utf8(tail), want = exact > 0 ? exact : fixed + pad.length();
     if (exact <= 0 && want == old) want++;
     if (want > MAX_SEGMENT + 2) want = MAX_SEGMENT + 1;
     if (want < fixed) return null;
     pad = want - fixed <= pad.length() ? pad.substring(0, want - fixed) : pad + spaces(want - fixed - pad.length());
-    ByteArrayOutputStream o = new ByteArrayOutputStream(want);
-    o.write(0xFF);
-    o.write(0xE1);
-    o.write((want - 2) >> 8);
-    o.write(want - 2);
-    for (byte[] b : new byte[][]{HEAD, (head + pad + tail).getBytes(StandardCharsets.UTF_8)})
-      o.write(b, 0, b.length);
-    return o.size() == want ? o.toByteArray() : null;
+    ByteArrayOutputStream output = new ByteArrayOutputStream(want);
+    output.write(0xFF);
+    output.write(0xE1);
+    output.write((want - 2) >> 8);
+    output.write(want - 2);
+    for (byte[] part : new byte[][]{HEAD, (head + pad + tail).getBytes(StandardCharsets.UTF_8)})
+      output.write(part, 0, part.length);
+    return output.size() == want ? output.toByteArray() : null;
   }
 
-  private static int utf8(String s) {
-    return s.getBytes(StandardCharsets.UTF_8).length;
+  private static int utf8(String text) {
+    return text.getBytes(StandardCharsets.UTF_8).length;
   }
 
-  private static String spaces(int n) {
-    char[] c = new char[n];
-    Arrays.fill(c, ' ');
-    return new String(c);
+  private static String spaces(int count) {
+    char[] characters = new char[count];
+    Arrays.fill(characters, ' ');
+    return new String(characters);
   }
 
-  private static void copy(InputStream in, OutputStream o, long n) throws IOException {
-    byte[] b = new byte[1 << 16];
-    while (n > 0) {
-      int r = in.read(b, 0, (int) Math.min(b.length, n));
-      if (r < 0) {
-        if (n > 1L << 40) return;
+  private static void copy(InputStream in, OutputStream output, long remaining) throws IOException {
+    byte[] buffer = new byte[1 << 16];
+    while (remaining > 0) {
+      int count = in.read(buffer, 0, (int) Math.min(buffer.length, remaining));
+      if (count < 0) {
+        if (remaining > 1L << 40) return;
         throw new IOException("The photo ended too soon");
       }
-      o.write(b, 0, r);
-      n -= r;
+      output.write(buffer, 0, count);
+      remaining -= count;
     }
   }
 
-  private static void skip(InputStream in, long n) throws IOException {
-    while (n > 0) {
-      long s = in.skip(n);
-      if (s <= 0) throw new IOException("The photo ended too soon");
-      n -= s;
+  private static void skip(InputStream in, long remaining) throws IOException {
+    while (remaining > 0) {
+      long skipped = in.skip(remaining);
+      if (skipped <= 0) throw new IOException("The photo ended too soon");
+      remaining -= skipped;
     }
   }
 
   /**
    * Compares every byte of both files except the XMP part.
    */
-  private static boolean sameOutside(File a, File b, int at, int lenA, int lenB) throws IOException {
-    try (InputStream x = new BufferedInputStream(new FileInputStream(a), 1 << 16); InputStream y = new BufferedInputStream(new FileInputStream(b), 1 << 16)) {
-      for (int i = 0; i < at; i++) if (x.read() != y.read()) return false;
-      skip(x, lenA);
-      skip(y, lenB);
-      byte[] p = new byte[1 << 16], q = new byte[1 << 16];
+  private static boolean sameOutside(File first, File second, int at, int lenA, int lenB) throws IOException {
+    try (InputStream firstIn = new BufferedInputStream(new FileInputStream(first), 1 << 16);
+        InputStream secondIn = new BufferedInputStream(new FileInputStream(second), 1 << 16)) {
+      for (int index = 0; index < at; index++) if (firstIn.read() != secondIn.read()) return false;
+      skip(firstIn, lenA);
+      skip(secondIn, lenB);
+      byte[] firstBuffer = new byte[1 << 16], secondBuffer = new byte[1 << 16];
       while (true) {
-        int n = full(x, p), m = full(y, q);
-        if (n != m) return false;
-        for (int i = 0; i < n; i++) if (p[i] != q[i]) return false;
-        if (n < p.length) return true;
+        int firstCount = full(firstIn, firstBuffer), secondCount = full(secondIn, secondBuffer);
+        if (firstCount != secondCount) return false;
+        for (int index = 0; index < firstCount; index++) if (firstBuffer[index] != secondBuffer[index]) return false;
+        if (firstCount < firstBuffer.length) return true;
       }
     }
   }
 
-  private static int full(InputStream in, byte[] b) throws IOException {
-    int n = 0;
-    while (n < b.length) {
-      int r = in.read(b, n, b.length - n);
-      if (r < 0) break;
-      n += r;
+  private static int full(InputStream in, byte[] buffer) throws IOException {
+    int filled = 0;
+    while (filled < buffer.length) {
+      int count = in.read(buffer, filled, buffer.length - filled);
+      if (count < 0) break;
+      filled += count;
     }
-    return n;
+    return filled;
   }
 
   /**
@@ -436,39 +441,40 @@ public final class Rating {
     boolean fixedSize; // an index of further pictures comes before the XMP part, so its size must not change
     String  packet;
 
-    static Jpeg parse(File f) throws IOException {
-      try (RandomAccessFile in = new RandomAccessFile(f, "r")) {
+    static Jpeg parse(File photo) throws IOException {
+      try (RandomAccessFile in = new RandomAccessFile(photo, "r")) {
         if (in.length() < 4 || in.readUnsignedShort() != 0xFFD8) return null;
-        Jpeg    j       = new Jpeg();
+        Jpeg    jpeg    = new Jpeg();
         boolean leading = true, mpf = false;
         while (true) {
           long at = in.getFilePointer();
           if (at > BIG || in.readUnsignedByte() != 0xFF) return null;
-          int m = in.readUnsignedByte();
-          if (m == 0xFF) {
+          int marker = in.readUnsignedByte();
+          if (marker == 0xFF) {
             in.seek(at + 1);
             leading = false;
             continue;
           }
-          if (m == 0xDA || m == 0xD9) return j;
-          if (m == 0 || m == 1 || m >= 0xD0 && m <= 0xD8) return null;
+          if (marker == 0xDA || marker == 0xD9) return jpeg;
+          if (marker == 0 || marker == 1 || marker >= 0xD0 && marker <= 0xD8) return null;
           int len = in.readUnsignedShort();
           if (len < 2 || at + 2 + len > in.length()) return null;
-          byte[] d = new byte[Math.min(len - 2, m == 0xE1 ? len - 2 : 4)];
-          in.readFully(d);
-          boolean xmp = m == 0xE1 && starts(d, HEAD), exif = m == 0xE1 && starts(d, "Exif".getBytes(StandardCharsets.US_ASCII));
-          if (m == 0xE2 && starts(d, "MPF".getBytes(StandardCharsets.US_ASCII))) mpf = true;
-          if (xmp && j.xmpAt < 0) {
-            j.xmpAt     = (int) at;
-            j.xmpLen    = len + 2;
-            j.fixedSize = mpf;
-            j.packet    = decode(Arrays.copyOfRange(d, HEAD.length, d.length), f.getName());
+          byte[] data = new byte[Math.min(len - 2, marker == 0xE1 ? len - 2 : 4)];
+          in.readFully(data);
+          boolean xmp = marker == 0xE1 && starts(data, HEAD),
+              exif = marker == 0xE1 && starts(data, "Exif".getBytes(StandardCharsets.US_ASCII));
+          if (marker == 0xE2 && starts(data, "MPF".getBytes(StandardCharsets.US_ASCII))) mpf = true;
+          if (xmp && jpeg.xmpAt < 0) {
+            jpeg.xmpAt     = (int) at;
+            jpeg.xmpLen    = len + 2;
+            jpeg.fixedSize = mpf;
+            jpeg.packet    = decode(Arrays.copyOfRange(data, HEAD.length, data.length), photo.getName());
           }
-          if (m != 0xE0 && !exif) leading = false;
-          if (leading) j.insertAt = (int) at + 2 + len;
+          if (marker != 0xE0 && !exif) leading = false;
+          if (leading) jpeg.insertAt = (int) at + 2 + len;
           in.seek(at + 2 + len);
         }
-      } catch (java.io.EOFException e) {
+      } catch (java.io.EOFException exception) {
         return null;
       }
     }

@@ -6,170 +6,191 @@ import java.nio.file.Paths;
 import java.util.*;
 
 public class SorterTest {
-  static void ok(boolean b, String s) {
-    if (!b) throw new AssertionError(s);
-    System.out.println("ok  " + s);
+  static void ok(boolean passed, String what) {
+    if (!passed) throw new AssertionError(what);
+    System.out.println("ok  " + what);
   }
 
-  static File put(File d, String n, String c, long t) throws Exception {
-    d.mkdirs();
-    File f = new File(d, n);
-    Files.write(f.toPath(), c.getBytes());
-    f.setLastModified(t);
-    return f;
+  static File put(File dir, String name, String content, long time) throws Exception {
+    dir.mkdirs();
+    File file = new File(dir, name);
+    Files.write(file.toPath(), content.getBytes());
+    file.setLastModified(time);
+    return file;
   }
 
-  static String get(File f) throws Exception {
-    return new String(Files.readAllBytes(f.toPath()));
+  static String get(File file) throws Exception {
+    return new String(Files.readAllBytes(file.toPath()));
   }
 
-  static File mv(File f, File to, String stem) throws Exception {
-    return Sorter.move(new Sorter.Dir(f.getParentFile()), f, new Sorter.Dir(to), stem).get(0)[1];
+  static File move(File photo, File to, String stem) throws Exception {
+    return Sorter.move(new Sorter.Dir(photo.getParentFile()), photo, new Sorter.Dir(to), stem).get(0)[1];
   }
 
-  static File tr(File f, File t, long now) throws Exception {
-    return Sorter.trash(new Sorter.Dir(f.getParentFile()), f, t, now).get(0)[1];
+  static File trash(File photo, File trashDir, long now) throws Exception {
+    return Sorter.trash(new Sorter.Dir(photo.getParentFile()), photo, trashDir, now).get(0)[1];
   }
 
-  static File rs(File f) throws Exception {
-    return Sorter.restore(f).get(0)[1];
+  static File restore(File trashed) throws Exception {
+    return Sorter.restore(trashed).get(0)[1];
   }
 
-  static File px(File f, boolean on) throws Exception {
-    List<File[]> l = Sorter.setPrefix(new Sorter.Dir(f.getParentFile()), f, "FAV_", on);
-    return l.isEmpty() ? f : l.get(0)[1];
+  static File prefix(File photo, boolean on) throws Exception {
+    List<File[]> moved = Sorter.setPrefix(new Sorter.Dir(photo.getParentFile()), photo, "FAV_", on);
+    return moved.isEmpty() ? photo : moved.get(0)[1];
   }
 
-  static String ls(File d) {
-    String[] n = d.list((x, s) -> !s.startsWith("."));
-    if (n == null) return "none";
-    Arrays.sort(n);
-    return String.join(" ", n);
+  static String list(File dir) {
+    String[] names = dir.list((folder, name) -> !name.startsWith("."));
+    if (names == null) return "none";
+    Arrays.sort(names);
+    return String.join(" ", names);
   }
 
-  public static void main(String[] a) throws Exception {
-    File r   = Files.createTempDirectory(Paths.get(a[0]), "t").toFile(), cam = new File(r, "DCIM/Camera"), acc = new File(r, "Pictures/Accepted");
-    File one = put(cam, "a.jpg", "one", 2000000), two = put(cam, "b.JPG", "two", 1000000);
+  public static void main(String[] args) throws Exception {
+    File root = Files.createTempDirectory(Paths.get(args[0]), "t").toFile(),
+        cam = new File(root, "DCIM/Camera"),
+        acc = new File(root, "Pictures/Accepted");
+    File one  = put(cam, "a.jpg", "one", 2000000), two = put(cam, "b.JPG", "two", 1000000);
     put(cam, "notes.txt", "x", 1);
     put(cam, ".hidden.jpg", "x", 1);
-    put(new File(r, "Android/x"), "z.jpg", "x", 1);
+    put(new File(root, "Android/x"), "z.jpg", "x", 1);
     put(acc, "a.jpg", "older", 5000);
     ok(Sorter.photosIn(cam, Collections.emptyList()).equals(Arrays.asList(two, one)), "only photos, oldest first");
-    Map<File, Integer> m = new TreeMap<>();
-    Sorter.findFolders(r, Arrays.asList(acc, new File(r, "Android")), 6, m);
-    ok(m.size() == 1 && m.get(cam) == 2, "folder list leaves out results and app data");
-    File to = mv(one, acc, "a");
-    ok(to.getName().equals("a (1).jpg") && get(to).equals("one") && get(new File(acc, "a.jpg")).equals("older"), "same name never overwrites");
-    ok(!one.exists() && to.lastModified() == 2000000, "moved, date kept");
-    ok(get(mv(to, cam, "a")).equals("one") && one.exists() && !to.exists(), "undo restores the original name");
-    File rej = new File(r, "Pictures/Rejected");
-    ok(get(mv(two, rej, "b")).equals("two"), "creates a missing folder");
+    Map<File, Integer> counts = new TreeMap<>();
+    Sorter.findFolders(root, Arrays.asList(acc, new File(root, "Android")), 6, counts);
+    ok(counts.size() == 1 && counts.get(cam) == 2, "folder list leaves out results and app data");
+    File moved = move(one, acc, "a");
+    ok(moved.getName().equals("a (1).jpg") && get(moved).equals("one") && get(new File(acc, "a.jpg")).equals("older"),
+        "same name never overwrites");
+    ok(!one.exists() && moved.lastModified() == 2000000, "moved, date kept");
+    ok(get(move(moved, cam, "a")).equals("one") && one.exists() && !moved.exists(), "undo restores the original name");
+    File rej = new File(root, "Pictures/Rejected");
+    ok(get(move(two, rej, "b")).equals("two"), "creates a missing folder");
     try {
-      mv(two, rej, "b");
+      move(two, rej, "b");
       ok(false, "missing file");
-    } catch (java.io.IOException e) {
+    } catch (java.io.IOException exception) {
       ok(true, "missing file reported, not crashed");
     }
-    File blocked = put(r, "blocked", "file", 1);
+    File blocked = put(root, "blocked", "file", 1);
     try {
-      mv(one, blocked, "a");
+      move(one, blocked, "a");
       ok(false, "bad target");
-    } catch (java.io.IOException e) {
+    } catch (java.io.IOException exception) {
       ok(get(one).equals("one"), "failed move leaves photo in place");
     }
 
-    ok(Sorter.validPrefix("FAV_") && !Sorter.validPrefix("a/b") && !Sorter.validPrefix(".x") && !Sorter.validPrefix("") && !Sorter.validPrefix("a\\b") && !Sorter.validPrefix("a\nb"), "prefix check");
-    File p = px(one, true);
-    ok(p.getName().equals("FAV_a.jpg") && get(p).equals("one") && !one.exists(), "prefix added");
-    ok(px(p, true).equals(p), "prefix not added twice");
-    ok(px(p, false).equals(one) && one.exists(), "prefix removed");
+    ok(Sorter.validPrefix("FAV_") && !Sorter.validPrefix("a/b") && !Sorter.validPrefix(".x")
+        && !Sorter.validPrefix("") && !Sorter.validPrefix("a\\b") && !Sorter.validPrefix("a\nb"),
+        "prefix check");
+    File prefixed = prefix(one, true);
+    ok(prefixed.getName().equals("FAV_a.jpg") && get(prefixed).equals("one") && !one.exists(), "prefix added");
+    ok(prefix(prefixed, true).equals(prefixed), "prefix not added twice");
+    ok(prefix(prefixed, false).equals(one) && one.exists(), "prefix removed");
     File bare = put(cam, "FAV_.jpg", "bare", 1);
     try {
-      px(bare, false);
+      prefix(bare, false);
       ok(false, "bare");
-    } catch (java.io.IOException e) {
+    } catch (java.io.IOException exception) {
       ok(bare.exists(), "never leaves an empty name");
     }
 
-    long now  = 1800000000000L, day = 86400000L;
-    File tr   = new File(r, "Pictures/.PhotoSorterTrash");
-    File t1   = tr(one, tr, now);
-    File same = put(cam, "a.jpg", "new", 3);
-    File t2   = tr(same, tr, now);
-    ok(!one.exists() && get(t1).equals("one") && get(t2).equals("new"), "same name twice in trash");
-    ok(Sorter.trashed(tr).size() == 2 && Sorter.daysLeft(t1, now) == 30 && Sorter.daysLeft(t1, now + 29 * day) == 1, "trash list and days left");
-    ok(rs(t1).equals(one) && get(one).equals("one") && !t1.getParentFile().exists(), "restored");
-    ok(rs(t2).getName().equals("a (1).jpg"), "restore never overwrites");
-    File t3 = tr(one, tr, now);
-    ok(Sorter.purge(tr, now + 30 * day) == 0 && t3.exists(), "day 30: still there");
-    ok(Sorter.purge(tr, 5) == 0 && t3.exists(), "clock reset: nothing deleted");
-    ok(Sorter.purge(tr, now + 30 * day + 1) == 1 && Sorter.trashed(tr).isEmpty(), "after 30 days: deleted");
-    File t4 = tr(new File(cam, "a (1).jpg"), tr, 1000);
-    ok(Sorter.purge(tr, now) == 0 && get(Sorter.trashed(tr).get(0)).equals("new"), "trashed with a wrong clock: 30 days start now");
-    ok(!Sorter.deleteForever(bare, tr) && bare.exists(), "cannot delete outside the trash");
+    long now           = 1800000000000L, day = 86400000L;
+    File trash         = new File(root, "Pictures/.PhotoSorterTrash");
+    File trashedFirst  = trash(one, trash, now);
+    File same          = put(cam, "a.jpg", "new", 3);
+    File trashedSecond = trash(same, trash, now);
+    ok(!one.exists() && get(trashedFirst).equals("one") && get(trashedSecond).equals("new"), "same name twice in trash");
+    ok(Sorter.trashed(trash).size() == 2 && Sorter.daysLeft(trashedFirst, now) == 30
+        && Sorter.daysLeft(trashedFirst, now + 29 * day) == 1,
+        "trash list and days left");
+    ok(restore(trashedFirst).equals(one) && get(one).equals("one") && !trashedFirst.getParentFile().exists(), "restored");
+    ok(restore(trashedSecond).getName().equals("a (1).jpg"), "restore never overwrites");
+    File trashedOld = trash(one, trash, now);
+    ok(Sorter.purge(trash, now + 30 * day) == 0 && trashedOld.exists(), "day 30: still there");
+    ok(Sorter.purge(trash, 5) == 0 && trashedOld.exists(), "clock reset: nothing deleted");
+    ok(Sorter.purge(trash, now + 30 * day + 1) == 1 && Sorter.trashed(trash).isEmpty(), "after 30 days: deleted");
+    File trashedWrongClock = trash(new File(cam, "a (1).jpg"), trash, 1000);
+    ok(Sorter.purge(trash, now) == 0 && get(Sorter.trashed(trash).get(0)).equals("new"), "trashed with a wrong clock: 30 days start now");
+    ok(!Sorter.deleteForever(bare, trash) && bare.exists(), "cannot delete outside the trash");
 
-    File g = new File(r, "g"), out = new File(r, "out");
-    File j = put(g, "I_1.jpg", "J", 5);
-    put(g, "I_1.xmp", "X", 5);
-    put(g, "I_1.TXT", "T", 5);
-    put(g, "I_1.jpg.xmp", "JX", 5);
-    put(g, "I_10.xmp", "no", 5);
-    put(g, "I_1.2.xmp", "no", 5);
-    put(g, "I_1", "no", 5);
-    new File(g, "I_1.dir").mkdir();
-    ok(new Sorter.Dir(g).extras(j).contains("xmp"), "companions listed");
-    File m1 = mv(j, out, "I_1");
-    ok(ls(out).equals("I_1.TXT I_1.jpg I_1.jpg.xmp I_1.xmp"), "companions move too: " + ls(out));
-    ok(ls(g).equals("I_1 I_1.2.xmp I_1.dir I_10.xmp"), "similar names stay: " + ls(g));
-    ok(mv(m1, g, "I_1").equals(j) && ls(out).isEmpty(), "undo brings all back");
+    File group = new File(root, "g"), out = new File(root, "out");
+    File photo = put(group, "I_1.jpg", "J", 5);
+    put(group, "I_1.xmp", "X", 5);
+    put(group, "I_1.TXT", "T", 5);
+    put(group, "I_1.jpg.xmp", "JX", 5);
+    put(group, "I_10.xmp", "no", 5);
+    put(group, "I_1.2.xmp", "no", 5);
+    put(group, "I_1", "no", 5);
+    new File(group, "I_1.dir").mkdir();
+    ok(new Sorter.Dir(group).extras(photo).contains("xmp"), "companions listed");
+    File movedOnce = move(photo, out, "I_1");
+    ok(list(out).equals("I_1.TXT I_1.jpg I_1.jpg.xmp I_1.xmp"), "companions move too: " + list(out));
+    ok(list(group).equals("I_1 I_1.2.xmp I_1.dir I_10.xmp"), "similar names stay: " + list(group));
+    ok(move(movedOnce, group, "I_1").equals(photo) && list(out).isEmpty(), "undo brings all back");
     put(out, "I_1.xmp", "other", 5);
-    File m2 = mv(j, out, "I_1");
-    ok(ls(out).equals("I_1 (1).TXT I_1 (1).jpg I_1 (1).jpg.xmp I_1 (1).xmp I_1.xmp") && get(new File(out, "I_1.xmp")).equals("other"), "name taken: whole group renamed, stays paired");
-    j = mv(m2, g, "I_1");
-    ok(ls(out).equals("I_1.xmp"), "undo leaves the other file alone");
-    File q = px(j, true);
-    ok(ls(g).equals("FAV_I_1.TXT FAV_I_1.jpg FAV_I_1.jpg.xmp FAV_I_1.xmp I_1 I_1.2.xmp I_1.dir I_10.xmp"), "prefix renames all");
-    ok(px(q, false).equals(j) && ls(g).equals("I_1 I_1.2.xmp I_1.TXT I_1.dir I_1.jpg I_1.jpg.xmp I_1.xmp I_10.xmp"), "prefix off renames all");
-    File o = put(g, "origin.jpg", "O", 5);
-    put(g, "origin.txt", "OT", 5);
-    File ot = tr(o, tr, now);
-    ok(!new File(g, "origin.txt").exists() && rs(ot).equals(o) && get(new File(g, "origin.txt")).equals("OT"), "trash and restore together, even origin.txt");
-    ot = tr(j, tr, now);
-    ok(Sorter.trashed(tr).contains(ot) && Sorter.deleteForever(ot, tr) && !ot.getParentFile().exists(), "deleted for good together");
+    File movedAgain = move(photo, out, "I_1");
+    ok(list(out).equals("I_1 (1).TXT I_1 (1).jpg I_1 (1).jpg.xmp I_1 (1).xmp I_1.xmp")
+        && get(new File(out, "I_1.xmp")).equals("other"),
+        "name taken: whole group renamed, stays paired");
+    photo = move(movedAgain, group, "I_1");
+    ok(list(out).equals("I_1.xmp"), "undo leaves the other file alone");
+    File prefixedGroup = prefix(photo, true);
+    ok(list(group).equals("FAV_I_1.TXT FAV_I_1.jpg FAV_I_1.jpg.xmp FAV_I_1.xmp I_1 I_1.2.xmp I_1.dir I_10.xmp"), "prefix renames all");
+    ok(prefix(prefixedGroup, false).equals(photo)
+        && list(group).equals("I_1 I_1.2.xmp I_1.TXT I_1.dir I_1.jpg I_1.jpg.xmp I_1.xmp I_10.xmp"),
+        "prefix off renames all");
+    File origin = put(group, "origin.jpg", "O", 5);
+    put(group, "origin.txt", "OT", 5);
+    File trashedOrigin = trash(origin, trash, now);
+    ok(!new File(group, "origin.txt").exists() && restore(trashedOrigin).equals(origin) && get(new File(group, "origin.txt")).equals("OT"),
+        "trash and restore together, even origin.txt");
+    trashedOrigin = trash(photo, trash, now);
+    ok(Sorter.trashed(trash).contains(trashedOrigin) && Sorter.deleteForever(trashedOrigin, trash)
+        && !trashedOrigin.getParentFile().exists(),
+        "deleted for good together");
     List<File> many = new ArrayList<>();
-    File       big  = new File(r, "big");
-    for (int i = 0; i < 2000; i++) {
-      many.add(put(big, "P" + i + ".jpg", "p", 5));
-      put(big, "P" + i + ".xmp", "x", 5);
+    File       big  = new File(root, "big");
+    for (int index = 0; index < 2000; index++) {
+      many.add(put(big, "P" + index + ".jpg", "p", 5));
+      put(big, "P" + index + ".xmp", "x", 5);
     }
-    long       t0 = System.nanoTime();
-    Sorter.Dir bf = new Sorter.Dir(big), bt = new Sorter.Dir(new File(r, "bigout"));
-    for (File f : many) Sorter.move(bf, f, bt, Sorter.stem(f.getName()));
-    ok(bt.dir.list().length == 4000 && ls(big).isEmpty(), "2000 pairs moved in " + (System.nanoTime() - t0) / 1000000 + " ms");
+    long       started = System.nanoTime();
+    Sorter.Dir from    = new Sorter.Dir(big), target = new Sorter.Dir(new File(root, "bigout"));
+    for (File file : many) Sorter.move(from, file, target, Sorter.stem(file.getName()));
+    ok(target.dir.list().length == 4000 && list(big).isEmpty(), "2000 pairs moved in " + (System.nanoTime() - started) / 1000000 + " ms");
 
-    File st = new File(r, "tree"), acc2 = new File(st, "Accepted"), far = new File(r, "far");
-    File a1 = put(st, "z.jpg", "z", 9), a2 = put(new File(st, "Trip/Day1"), "a.jpg", "a", 2), a3 = put(new File(st, "Trip"), "t.jpg", "t", 5);
-    put(new File(st, "Trip/Day1"), "a.xmp", "ax", 2);
+    File tree     = new File(root, "tree"), acc2 = new File(tree, "Accepted"), far = new File(root, "far");
+    File topPhoto = put(tree, "z.jpg", "z", 9),
+        dayPhoto = put(new File(tree, "Trip/Day1"), "a.jpg", "a", 2),
+        tripPhoto = put(new File(tree, "Trip"), "t.jpg", "t", 5);
+    put(new File(tree, "Trip/Day1"), "a.xmp", "ax", 2);
     put(acc2, "done.jpg", "d", 1);
-    put(new File(st, ".stversions"), "v.jpg", "v", 1);
-    ok(Sorter.photosIn(st, Collections.singletonList(acc2)).equals(Arrays.asList(a1, a3, a2)), "subfolders included; hidden and result folders left out");
-    ok(Sorter.photosIn(st, Collections.singletonList(acc2), false).equals(Collections.singletonList(a1)), "subfolders left out when switched off");
-    put(st, "B.jpg", "b", 7);
-    put(st, "C.jpg", "c", 5);
-    List<File> l  = Sorter.photosIn(st, Collections.singletonList(acc2)), was = new ArrayList<>(l);
-    File       b7 = new File(st, "B.jpg"), c5 = new File(st, "C.jpg");
-    Sorter.sort(l, Sorter.FOLDER);
-    ok(l.equals(was), "folder by folder: unchanged");
-    Sorter.sort(l, Sorter.NEWEST);
-    ok(l.equals(Arrays.asList(a1, b7, c5, a3, a2)), "newest first across folders, same date by name");
-    Sorter.sort(l, Sorter.OLDEST);
-    ok(l.equals(Arrays.asList(a2, c5, a3, b7, a1)), "oldest first across folders");
-    Sorter.sort(l, Sorter.NAME);
-    ok(l.equals(Arrays.asList(a2, b7, c5, a3, a1)), "by name, capitals make no difference");
-    ok(Sorter.sameTree(a1, st, far).equals(far) && Sorter.sameTree(a2, st, far).equals(new File(far, "Trip/Day1")), "same place in the tree");
-    File a2b = mv(a2, Sorter.sameTree(a2, st, far), "a");
-    ok(a2b.equals(new File(far, "Trip/Day1/a.jpg")) && new File(far, "Trip/Day1/a.xmp").exists(), "folders created, companion too");
-    ok(mv(a2b, new File(st, "Trip/Day1"), "a").equals(a2), "undo to the subfolder");
-    ok(Sorter.inside(a2, st) && Sorter.inside(st, st) && !Sorter.inside(new File(r, "tree2/x.jpg"), st), "tree2 is not inside tree");
+    put(new File(tree, ".stversions"), "v.jpg", "v", 1);
+    ok(Sorter.photosIn(tree, Collections.singletonList(acc2)).equals(Arrays.asList(topPhoto, tripPhoto, dayPhoto)),
+        "subfolders included; hidden and result folders left out");
+    ok(Sorter.photosIn(tree, Collections.singletonList(acc2), false).equals(Collections.singletonList(topPhoto)),
+        "subfolders left out when switched off");
+    put(tree, "B.jpg", "b", 7);
+    put(tree, "C.jpg", "c", 5);
+    List<File> sorted = Sorter.photosIn(tree, Collections.singletonList(acc2)), was = new ArrayList<>(sorted);
+    File       photoB = new File(tree, "B.jpg"), photoC = new File(tree, "C.jpg");
+    Sorter.sort(sorted, Sorter.FOLDER);
+    ok(sorted.equals(was), "folder by folder: unchanged");
+    Sorter.sort(sorted, Sorter.NEWEST);
+    ok(sorted.equals(Arrays.asList(topPhoto, photoB, photoC, tripPhoto, dayPhoto)), "newest first across folders, same date by name");
+    Sorter.sort(sorted, Sorter.OLDEST);
+    ok(sorted.equals(Arrays.asList(dayPhoto, photoC, tripPhoto, photoB, topPhoto)), "oldest first across folders");
+    Sorter.sort(sorted, Sorter.NAME);
+    ok(sorted.equals(Arrays.asList(dayPhoto, photoB, photoC, tripPhoto, topPhoto)), "by name, capitals make no difference");
+    ok(Sorter.sameTree(topPhoto, tree, far).equals(far) && Sorter.sameTree(dayPhoto, tree, far).equals(new File(far, "Trip/Day1")),
+        "same place in the tree");
+    File movedDayPhoto = move(dayPhoto, Sorter.sameTree(dayPhoto, tree, far), "a");
+    ok(movedDayPhoto.equals(new File(far, "Trip/Day1/a.jpg")) && new File(far, "Trip/Day1/a.xmp").exists(),
+        "folders created, companion too");
+    ok(move(movedDayPhoto, new File(tree, "Trip/Day1"), "a").equals(dayPhoto), "undo to the subfolder");
+    ok(Sorter.inside(dayPhoto, tree) && Sorter.inside(tree, tree) && !Sorter.inside(new File(root, "tree2/x.jpg"), tree),
+        "tree2 is not inside tree");
   }
 }

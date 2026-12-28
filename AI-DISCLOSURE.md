@@ -34,3 +34,7 @@ Rows up to 2.5 were written together when this repository was set up.
 | 2026-12-28 | 2.8 | `src/*`, `test/*`, `AndroidManifest.xml`, `build.sh`, `AGENTS.md`, `docs/DEVELOPMENT.md` | Package and app ID renamed to `io.github.sk_palani.sidesort`; build output moved to `build/`; setup steps for IntelliJ IDEA | Generated | ☐ |
 | 2026-12-28 | 2.9 | `src/*`, `test/*`, `AndroidManifest.xml`, `build.sh`, `AGENTS.md`, `docs/DEVELOPMENT.md` | Code grouped into the packages `files` and `ui`; no change in what the app does | Generated | ☐ |
 | 2026-12-28 | 2.9.0 | `.github/workflows/release.yml`, `version.txt`, `build.sh`, `AndroidManifest.xml`, `AGENTS.md`, `docs/DEVELOPMENT.md` | Version read from `version.txt`; a change to it on `main` builds, signs and drafts a GitHub release | Generated | ☐ |
+| 2026-12-29 | 2.9.0 | `src/*`, `test/*`, `docs/screens/make_screens.py`, `build.sh`, `get_tools.sh`, `AGENTS.md` | Clearer names instead of single letters in the code, tests and scripts; no change in what the app does | Generated | ☐ |
+| 2026-12-29 | 2.9.0 | `config/checkstyle.xml`, `docs/DEVELOPMENT.md`, `AGENTS.md` | Checkstyle rules for names, line length and common mistakes; no change in the app | Generated | ☐ |
+| 2026-12-29 | 2.9.0 | `src/*`, `test/*` | Long lines wrapped and the other Checkstyle warnings fixed; no change in what the app does | Generated | ☐ |
+| 2026-12-29 | 2.9.0 | `.editorconfig`, `docs/DEVELOPMENT.md` | Code layout and import order from the maintainer's IDEA settings, saved in the project; no change in the app | Generated | ☐ |

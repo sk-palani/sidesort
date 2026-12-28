@@ -10,109 +10,111 @@ import java.util.List;
 public class DuplicatesTest {
   static int run = 0;
 
-  static void ok(boolean b, String s) {
-    if (!b) throw new AssertionError(s);
-    System.out.println("ok  " + s);
+  static void ok(boolean passed, String what) {
+    if (!passed) throw new AssertionError(what);
+    System.out.println("ok  " + what);
   }
 
-  static File cp(File a, File dir, String n, long t) throws Exception {
+  static File copy(File source, File dir, String name, long time) throws Exception {
     dir.mkdirs();
-    File f = new File(dir, n);
-    Files.write(f.toPath(), Files.readAllBytes(a.toPath()));
-    f.setLastModified(t);
-    return f;
+    File file = new File(dir, name);
+    Files.write(file.toPath(), Files.readAllBytes(source.toPath()));
+    file.setLastModified(time);
+    return file;
   }
 
-  static List<List<Duplicates.Copy>> find(File d, File... sorted) {
-    return Duplicates.find(Sorter.photosIn(d, Collections.emptyList()), Arrays.asList(sorted), () -> false, p -> {
+  static List<List<Duplicates.Copy>> find(File dir, File... sorted) {
+    return Duplicates.find(Sorter.photosIn(dir, Collections.emptyList()), Arrays.asList(sorted), () -> false, percent -> {
     });
   }
 
-  static String wr(File f, int n) throws Exception {
-    return Rating.write(new Sorter.Dir(f.getParentFile()), f, n);
+  static String rate(File photo, int stars) throws Exception {
+    return Rating.write(new Sorter.Dir(photo.getParentFile()), photo, stars);
   }
 
-  public static void main(String[] a) throws Exception {
-    File   pics = new File(a[0]), w = new File(pics, "w"), tr = new File(pics, "trash");
-    long   now  = 1800000000000L;
-    File   src  = new File(pics, "plain.jpg");
-    File   d    = new File(w, "1");
-    File   x    = cp(src, d, "x.jpg", 5000), y = cp(src, new File(d, "sub"), "y.jpg", 3000), z = cp(src, d, "z.jpg", 9000);
-    byte[] b    = Files.readAllBytes(src.toPath());
-    b[b.length / 2] ^= 1;
-    Files.write(new File(d, "near.jpg").toPath(), b);
-    cp(new File(pics, "p.png"), d, "p.png", 1);
-    new File(d, "empty1.jpg").createNewFile();
-    new File(d, "empty2.jpg").createNewFile();
-    List<List<Duplicates.Copy>> r = find(d);
-    ok(r.size() == 1 && r.get(0).size() == 3, "3 copies found; one changed bit is not a copy; empty files ignored");
-    ok(r.get(0).get(0).file.equals(y) && r.get(0).get(0).keep && !r.get(0).get(1).keep, "oldest is kept");
-    wr(z, 4);
-    r = find(d);
-    ok(r.get(0).size() == 3 && r.get(0).get(0).file.equals(z), "different rating is still a copy; the rated one is kept");
-    wr(x, 2);
-    wr(x, 0);
-    r = find(d);
-    ok(r.get(0).size() == 3, "a rating set and cleared is still a copy");
-    ok(find(new File(w, "1"), new File(d, "sub")).get(0).get(0).file.equals(z), "a rating wins over an already sorted copy");
-    for (String n : new String[]{"xmp.jpg", "rated.jpg", "mpf.jpg", "exif.jpg", "trailer.jpg"}) {
-      File e = new File(w, "k" + n);
-      File p = cp(new File(pics, n), e, "p.jpg", 1), q = cp(new File(pics, n), e, "q.jpg", 2);
-      wr(q, 5);
-      ok(find(e).size() == 1, n + ": copy with another rating found");
+  public static void main(String[] args) throws Exception {
+    File   pics    = new File(args[0]), work = new File(pics, "w"), trash = new File(pics, "trash");
+    long   now     = 1800000000000L;
+    File   src     = new File(pics, "plain.jpg");
+    File   dir     = new File(work, "1");
+    File   photoX  = copy(src, dir, "x.jpg", 5000),
+        photoY = copy(src, new File(dir, "sub"), "y.jpg", 3000),
+        photoZ = copy(src, dir, "z.jpg", 9000);
+    byte[] changed = Files.readAllBytes(src.toPath());
+    changed[changed.length / 2] ^= 1;
+    Files.write(new File(dir, "near.jpg").toPath(), changed);
+    copy(new File(pics, "p.png"), dir, "p.png", 1);
+    new File(dir, "empty1.jpg").createNewFile();
+    new File(dir, "empty2.jpg").createNewFile();
+    List<List<Duplicates.Copy>> sets = find(dir);
+    ok(sets.size() == 1 && sets.get(0).size() == 3, "3 copies found; one changed bit is not a copy; empty files ignored");
+    ok(sets.get(0).get(0).file.equals(photoY) && sets.get(0).get(0).keep && !sets.get(0).get(1).keep, "oldest is kept");
+    rate(photoZ, 4);
+    sets = find(dir);
+    ok(sets.get(0).size() == 3 && sets.get(0).get(0).file.equals(photoZ), "different rating is still a copy; the rated one is kept");
+    rate(photoX, 2);
+    rate(photoX, 0);
+    sets = find(dir);
+    ok(sets.get(0).size() == 3, "a rating set and cleared is still a copy");
+    ok(find(new File(work, "1"), new File(dir, "sub")).get(0).get(0).file.equals(photoZ), "a rating wins over an already sorted copy");
+    for (String name : new String[]{"xmp.jpg", "rated.jpg", "mpf.jpg", "exif.jpg", "trailer.jpg"}) {
+      File ratedDir = new File(work, "k" + name);
+      File first    = copy(new File(pics, name), ratedDir, "p.jpg", 1), second = copy(new File(pics, name), ratedDir, "q.jpg", 2);
+      rate(second, 5);
+      ok(find(ratedDir).size() == 1, name + ": copy with another rating found");
     }
-    File   e  = new File(w, "caption");
-    File   p  = cp(new File(pics, "xmp.jpg"), e, "p.jpg", 1), q = cp(new File(pics, "xmp.jpg"), e, "q.jpg", 1);
-    byte[] c  = Files.readAllBytes(q.toPath());
-    String s  = new String(c, StandardCharsets.ISO_8859_1);
-    int    at = s.indexOf("image/jpeg");
-    c[at] = 'I';
-    Files.write(q.toPath(), c);
-    ok(find(e).isEmpty(), "other information inside differs: not a copy");
+    File   captions = new File(work, "caption");
+    File   original = copy(new File(pics, "xmp.jpg"), captions, "p.jpg", 1), edited = copy(new File(pics, "xmp.jpg"), captions, "q.jpg", 1);
+    byte[] bytes    = Files.readAllBytes(edited.toPath());
+    String text     = new String(bytes, StandardCharsets.ISO_8859_1);
+    int    at       = text.indexOf("image/jpeg");
+    bytes[at] = 'I';
+    Files.write(edited.toPath(), bytes);
+    ok(find(captions).isEmpty(), "other information inside differs: not a copy");
 
     int moved = 0;
-    for (List<File[]> m : Duplicates.trash(find(d).get(0), tr, now)) moved += m.size();
-    ok(moved == 2 && z.exists() && !x.exists() && !y.exists() && find(d).isEmpty(), "copies trashed, rated one stays");
-    List<File> t = Sorter.trashed(tr);
-    for (File f : t) Sorter.restore(f);
-    ok(x.exists() && y.exists(), "restored");
+    for (List<File[]> pairs : Duplicates.trash(find(dir).get(0), trash, now)) moved += pairs.size();
+    ok(moved == 2 && photoZ.exists() && !photoX.exists() && !photoY.exists() && find(dir).isEmpty(), "copies trashed, rated one stays");
+    List<File> trashed = Sorter.trashed(trash);
+    for (File file : trashed) Sorter.restore(file);
+    ok(photoX.exists() && photoY.exists(), "restored");
 
-    File g   = new File(w, "names");
-    File jpg = cp(src, g, "I.jpg", 1), jpeg = cp(src, g, "I.jpeg", 2);
-    cp(src, g, "I.xmp", 2);
-    Duplicates.trash(find(g).get(0), tr, now);
-    ok(jpg.exists() && !jpeg.exists() && new File(g, "I.xmp").exists(), "I.jpeg trashed, I.jpg and its xmp stay");
-    for (File q2 : Sorter.trashed(tr)) if (q2.getName().equals("I.jpeg")) Sorter.restore(q2);
-    ok(jpeg.exists() && jpg.exists() && g.list().length == 3, "I.jpeg restored under its own name beside I.jpg");
-    File h = new File(w, "raw");
-    cp(src, new File(h, "a"), "R.jpg", 1);
-    File r2 = cp(src, new File(h, "b"), "R.jpg", 2), dng = cp(src, new File(h, "b"), "R.dng", 2);
-    Duplicates.trash(find(h).get(0), tr, now);
-    ok(!r2.exists() && dng.exists(), "a raw file that exists once is never taken along");
-    File i = new File(w, "side");
-    cp(src, new File(i, "a"), "S.jpg", 1);
-    File s2 = cp(src, new File(i, "b"), "S.jpg", 2);
-    Files.write(new File(i, "b/S.txt").toPath(), new byte[]{65});
-    Duplicates.trash(find(i).get(0), tr, now);
-    ok(!s2.exists() && !new File(i, "b/S.txt").exists(), "its own txt goes along");
-    File k  = new File(w, "race");
-    File k1 = cp(src, k, "1.jpg", 1), k2 = cp(src, k, "2.jpg", 2);
-    r = find(k);
-    Files.write(k1.toPath(), b);
+    File sameNames = new File(work, "names");
+    File jpg       = copy(src, sameNames, "I.jpg", 1), jpeg = copy(src, sameNames, "I.jpeg", 2);
+    copy(src, sameNames, "I.xmp", 2);
+    Duplicates.trash(find(sameNames).get(0), trash, now);
+    ok(jpg.exists() && !jpeg.exists() && new File(sameNames, "I.xmp").exists(), "I.jpeg trashed, I.jpg and its xmp stay");
+    for (File photo : Sorter.trashed(trash)) if (photo.getName().equals("I.jpeg")) Sorter.restore(photo);
+    ok(jpeg.exists() && jpg.exists() && sameNames.list().length == 3, "I.jpeg restored under its own name beside I.jpg");
+    File rawDir = new File(work, "raw");
+    copy(src, new File(rawDir, "a"), "R.jpg", 1);
+    File copy = copy(src, new File(rawDir, "b"), "R.jpg", 2), dng = copy(src, new File(rawDir, "b"), "R.dng", 2);
+    Duplicates.trash(find(rawDir).get(0), trash, now);
+    ok(!copy.exists() && dng.exists(), "a raw file that exists once is never taken along");
+    File sideDir = new File(work, "side");
+    copy(src, new File(sideDir, "a"), "S.jpg", 1);
+    File sideCopy = copy(src, new File(sideDir, "b"), "S.jpg", 2);
+    Files.write(new File(sideDir, "b/S.txt").toPath(), new byte[]{65});
+    Duplicates.trash(find(sideDir).get(0), trash, now);
+    ok(!sideCopy.exists() && !new File(sideDir, "b/S.txt").exists(), "its own txt goes along");
+    File raceDir = new File(work, "race");
+    File kept    = copy(src, raceDir, "1.jpg", 1), extra = copy(src, raceDir, "2.jpg", 2);
+    sets = find(raceDir);
+    Files.write(kept.toPath(), changed);
     try {
-      Duplicates.trash(r.get(0), tr, now);
+      Duplicates.trash(sets.get(0), trash, now);
       ok(false, "race");
-    } catch (java.io.IOException ex) {
-      ok(k2.exists(), "kept copy changed meanwhile: nothing trashed");
+    } catch (java.io.IOException exception) {
+      ok(extra.exists(), "kept copy changed meanwhile: nothing trashed");
     }
-    k1.delete();
+    kept.delete();
     try {
-      Duplicates.trash(r.get(0), tr, now);
+      Duplicates.trash(sets.get(0), trash, now);
       ok(false, "race");
-    } catch (java.io.IOException ex) {
-      ok(k2.exists(), "kept copy gone meanwhile: nothing trashed");
+    } catch (java.io.IOException exception) {
+      ok(extra.exists(), "kept copy gone meanwhile: nothing trashed");
     }
-    ok(Duplicates.find(Sorter.photosIn(w, Collections.emptyList()), Collections.emptyList(), () -> ++run > 3, v -> {
+    ok(Duplicates.find(Sorter.photosIn(work, Collections.emptyList()), Collections.emptyList(), () -> ++run > 3, percent -> {
     }) == null, "can be stopped");
   }
 }

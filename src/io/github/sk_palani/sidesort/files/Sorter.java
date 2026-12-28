@@ -23,11 +23,11 @@ public final class Sorter {
   private Sorter() {
   }
 
-  static boolean isPhoto(File f) {
-    String n = f.getName().toLowerCase(Locale.ROOT);
-    if (n.startsWith(".")) return false;
-    for (String e : new String[]{".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".gif", ".bmp"})
-      if (n.endsWith(e)) return true;
+  static boolean isPhoto(File file) {
+    String name = file.getName().toLowerCase(Locale.ROOT);
+    if (name.startsWith(".")) return false;
+    for (String extension : new String[]{".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif", ".gif", ".bmp"})
+      if (name.endsWith(extension)) return true;
     return false;
   }
 
@@ -53,11 +53,13 @@ public final class Sorter {
   public static void sort(List<File> photos, int order) {
     if (order == FOLDER) return;
     final Map<File, Long> time = new HashMap<>(); // read once, so a date that changes meanwhile can't upset the sorting
-    if (order != NAME) for (File f : photos) time.put(f, f.lastModified());
-    Collections.sort(photos, (a, b) -> {
-      int c = order == NAME ? 0 : order == OLDEST ? Long.compare(time.get(a), time.get(b)) : Long.compare(time.get(b), time.get(a));
-      if (c == 0) c = a.getName().compareToIgnoreCase(b.getName());
-      return c != 0 ? c : a.compareTo(b);
+    if (order != NAME) for (File photo : photos) time.put(photo, photo.lastModified());
+    Collections.sort(photos, (first, second) -> {
+      int result = order == NAME ? 0
+          : order == OLDEST ? Long.compare(time.get(first), time.get(second))
+          : Long.compare(time.get(second), time.get(first));
+      if (result == 0) result = first.getName().compareToIgnoreCase(second.getName());
+      return result != 0 ? result : first.compareTo(second);
     });
   }
 
@@ -68,28 +70,28 @@ public final class Sorter {
     if (all == null) return;
     List<File>            here = new ArrayList<>(), subs = new ArrayList<>();
     final Map<File, Long> time = new HashMap<>();
-    for (File f : all) {
-      if (f.getName().startsWith(".")) continue;
-      if (f.isDirectory()) subs.add(f);
-      else if (isPhoto(f)) {
-        here.add(f);
-        time.put(f, f.lastModified());
+    for (File file : all) {
+      if (file.getName().startsWith(".")) continue;
+      if (file.isDirectory()) subs.add(file);
+      else if (isPhoto(file)) {
+        here.add(file);
+        time.put(file, file.lastModified());
       }
     }
-    Collections.sort(here, (a, b) -> {
-      int c = Long.compare(time.get(a), time.get(b));
-      return c != 0 ? c : a.getName().compareTo(b.getName());
+    Collections.sort(here, (first, second) -> {
+      int result = Long.compare(time.get(first), time.get(second));
+      return result != 0 ? result : first.getName().compareTo(second.getName());
     });
     Collections.sort(subs);
     out.addAll(here);
-    for (File d : subs) addPhotos(d, skip, depth - 1, out);
+    for (File folder : subs) addPhotos(folder, skip, depth - 1, out);
   }
 
   /**
-   * True if f is dir itself or anywhere below it.
+   * True if file is dir itself or anywhere below it.
    */
-  public static boolean inside(File f, File dir) {
-    return f.equals(dir) || f.getPath().startsWith(dir.getPath() + "/");
+  public static boolean inside(File file, File dir) {
+    return file.equals(dir) || file.getPath().startsWith(dir.getPath() + "/");
   }
 
   /**
@@ -107,13 +109,13 @@ public final class Sorter {
     if (depth < 0 || skip.contains(dir)) return;
     File[] all = dir.listFiles();
     if (all == null) return;
-    int n = 0;
-    for (File f : all) {
-      if (f.getName().startsWith(".")) continue;
-      if (f.isDirectory()) findFolders(f, skip, depth - 1, out);
-      else if (isPhoto(f)) n++;
+    int count = 0;
+    for (File file : all) {
+      if (file.getName().startsWith(".")) continue;
+      if (file.isDirectory()) findFolders(file, skip, depth - 1, out);
+      else if (isPhoto(file)) count++;
     }
-    if (n > 0) out.put(dir, n);
+    if (count > 0) out.put(dir, count);
   }
 
   public static String stem(String name) {
@@ -130,6 +132,36 @@ public final class Sorter {
     return move(from, photo, to, newStem, false);
   }
 
+  private static List<File[]> move(Dir from, File photo, Dir to, String newStem, boolean back) throws IOException {
+    if (!photo.isFile()) throw new IOException("The photo is no longer there");
+    if (!to.dir.isDirectory() && !to.dir.mkdirs()) throw new IOException("Could not create " + to.dir.getName());
+    String       old   = stem(photo.getName());
+    List<String> names = new ArrayList<>();
+    names.add(photo.getName());
+    for (String name : from.group(old)) if (!names.contains(name) && new File(from.dir, name).isFile()) names.add(name);
+    String free = newStem;
+    for (int number = 1; back && number == 1 ? exists(to, free, old, names) : taken(to, free, old, names); number++)
+         free = newStem + " (" + number + ")";
+
+    List<File[]> done = new ArrayList<>();
+    for (String name : names) {
+      File source = new File(from.dir, name), target = new File(to.dir, free + name.substring(old.length()));
+      long size   = source.length();
+      if (!source.renameTo(target) || !target.isFile() || target.length() != size) {
+        for (File[] pair : done)
+          if (!pair[0].exists() && pair[1].renameTo(pair[0])) {
+            to.remove(pair[1].getName());
+            from.add(pair[0].getName());
+          }
+        throw new IOException("Could not move " + name);
+      }
+      done.add(new File[]{source, target});
+      from.remove(name);
+      to.add(target.getName());
+    }
+    return done;
+  }
+
   /**
    * Undo and restore: the original names are used if they are free, even beside other files of that name (B.jpeg by B.jpg).
    */
@@ -139,82 +171,53 @@ public final class Sorter {
 
   // ---- Prefix ----
 
-  private static List<File[]> move(Dir from, File photo, Dir to, String newStem, boolean back) throws IOException {
-    if (!photo.isFile()) throw new IOException("The photo is no longer there");
-    if (!to.dir.isDirectory() && !to.dir.mkdirs()) throw new IOException("Could not create " + to.dir.getName());
-    String       old   = stem(photo.getName());
-    List<String> names = new ArrayList<>();
-    names.add(photo.getName());
-    for (String n : from.group(old)) if (!names.contains(n) && new File(from.dir, n).isFile()) names.add(n);
-    String free = newStem;
-    for (int i = 1; back && i == 1 ? exists(to, free, old, names) : taken(to, free, old, names); i++)
-         free = newStem + " (" + i + ")";
-
-    List<File[]> done = new ArrayList<>();
-    for (String n : names) {
-      File a    = new File(from.dir, n), b = new File(to.dir, free + n.substring(old.length()));
-      long size = a.length();
-      if (!a.renameTo(b) || !b.isFile() || b.length() != size) {
-        for (File[] d : done)
-          if (!d[0].exists() && d[1].renameTo(d[0])) {
-            to.remove(d[1].getName());
-            from.add(d[0].getName());
-          }
-        throw new IOException("Could not move " + n);
-      }
-      done.add(new File[]{a, b});
-      from.remove(n);
-      to.add(b.getName());
-    }
-    return done;
-  }
-
   private static boolean taken(Dir to, String stem, String old, List<String> names) {
-    for (String n : to.group(stem)) if (new File(to.dir, n).isFile()) return true;
+    for (String name : to.group(stem)) if (new File(to.dir, name).isFile()) return true;
     return exists(to, stem, old, names);
   }
 
   private static boolean exists(Dir to, String stem, String old, List<String> names) {
-    for (String n : names) if (new File(to.dir, stem + n.substring(old.length())).exists()) return true;
+    for (String name : names) if (new File(to.dir, stem + name.substring(old.length())).exists()) return true;
     return false;
   }
 
   // ---- Trash: one numbered folder per photo, holding it, its companions and a note of where they came from ----
 
-  public static boolean validPrefix(String p) {
-    return !p.isEmpty() && p.length() <= 40 && !p.startsWith(".") && !p.startsWith(" ") && !p.matches(".*[/\\\\:*?\"<>|\\p{Cntrl}].*");
+  public static boolean validPrefix(String prefix) {
+    return !prefix.isEmpty() && prefix.length() <= 40 && !prefix.startsWith(".")
+        && !prefix.startsWith(" ") && !prefix.matches(".*[/\\\\:*?\"<>|\\p{Cntrl}].*");
   }
 
-  public static boolean hasPrefix(File f, String prefix) {
-    return stem(f.getName()).startsWith(prefix);
+  public static boolean hasPrefix(File photo, String prefix) {
+    return stem(photo.getName()).startsWith(prefix);
   }
 
   /**
    * Adds or removes the prefix on a photo and its companions. Returns nothing if there is nothing to change.
    */
-  public static List<File[]> setPrefix(Dir dir, File f, String prefix, boolean on) throws IOException {
-    if (hasPrefix(f, prefix) == on) return Collections.emptyList();
-    String s = stem(f.getName()), to = on ? prefix + s : s.substring(prefix.length());
-    if (to.isEmpty() || to.startsWith(".")) throw new IOException("Removing the prefix would leave no file name");
-    return move(dir, f, dir, to);
+  public static List<File[]> setPrefix(Dir dir, File photo, String prefix, boolean on) throws IOException {
+    if (hasPrefix(photo, prefix) == on) return Collections.emptyList();
+    String stem = stem(photo.getName()), newStem = on ? prefix + stem : stem.substring(prefix.length());
+    if (newStem.isEmpty() || newStem.startsWith(".")) throw new IOException("Removing the prefix would leave no file name");
+    return move(dir, photo, dir, newStem);
   }
 
-  public static List<File[]> trash(Dir from, File f, File trashDir, long now) throws IOException {
-    if (!f.isFile()) throw new IOException("The photo is no longer there");
+  public static List<File[]> trash(Dir from, File photo, File trashDir, long now) throws IOException {
+    if (!photo.isFile()) throw new IOException("The photo is no longer there");
     if (!trashDir.isDirectory() && !trashDir.mkdirs()) throw new IOException("Could not create the trash folder");
     new File(trashDir, ".nomedia").createNewFile();
     File box = newBox(trashDir, now);
     if (!box.mkdir()) throw new IOException("Could not use the trash folder");
     File note = new File(box, ORIGIN);
     try {
-      Files.write(note.toPath(), f.getPath().getBytes(StandardCharsets.UTF_8));
-      return move(from, f, new Dir(box), stem(f.getName()));
-    } catch (IOException e) {
-      if (f.isFile()) {
+      Files.write(note.toPath(), photo.getPath().getBytes(StandardCharsets.UTF_8));
+      return move(from, photo, new Dir(box), stem(photo.getName()));
+    } catch (IOException exception) {
+      if (photo.isFile()) {
         note.delete();
         box.delete();
       } // only our own note; the photo never left
-      throw e;
+      throw exception;
     }
   }
 
@@ -224,8 +227,8 @@ public final class Sorter {
   }
 
   private static File[] boxes(File trashDir) {
-    File[] b = trashDir.listFiles(f -> f.isDirectory() && f.getName().matches("[0-9]{1,18}"));
-    return b == null ? new File[0] : b;
+    File[] found = trashDir.listFiles(file -> file.isDirectory() && file.getName().matches("[0-9]{1,18}"));
+    return found == null ? new File[0] : found;
   }
 
   private static File origin(File box) throws IOException {
@@ -234,9 +237,9 @@ public final class Sorter {
 
   private static File photoInBox(File box) {
     try {
-      File p = new File(box, origin(box).getName());
-      return p.isFile() ? p : null;
-    } catch (IOException e) {
+      File photo = new File(box, origin(box).getName());
+      return photo.isFile() ? photo : null;
+    } catch (IOException exception) {
       return null;
     }
   }
@@ -246,11 +249,11 @@ public final class Sorter {
    */
   public static List<File> trashed(File trashDir) {
     List<File> out = new ArrayList<>();
-    for (File b : boxes(trashDir)) {
-      File p = photoInBox(b);
-      if (p != null) out.add(p);
+    for (File box : boxes(trashDir)) {
+      File photo = photoInBox(box);
+      if (photo != null) out.add(photo);
     }
-    Collections.sort(out, (x, y) -> Long.compare(stamp(y), stamp(x)));
+    Collections.sort(out, (first, second) -> Long.compare(stamp(second), stamp(first)));
     return out;
   }
 
@@ -283,7 +286,7 @@ public final class Sorter {
     if (!trashDir.equals(box.getParentFile()) || !box.getName().matches("[0-9]{1,18}")) return false;
     File[] all = box.listFiles();
     if (all == null) return false;
-    for (File f : all) if (!f.getName().equals(ORIGIN) && !f.delete()) return false;
+    for (File file : all) if (!file.getName().equals(ORIGIN) && !file.delete()) return false;
     new File(box, ORIGIN).delete();
     return box.delete();
   }
@@ -293,13 +296,13 @@ public final class Sorter {
    */
   public static int purge(File trashDir, long now) {
     if (now < CLOCK_OK) return 0;
-    int n = 0;
-    for (File p : trashed(trashDir)) {
-      long t = stamp(p);
-      if (t < CLOCK_OK || t > now + DAY) p.getParentFile().renameTo(newBox(trashDir, now));
-      else if (now - t > KEEP_MS && deleteForever(p, trashDir)) n++;
+    int deleted = 0;
+    for (File photo : trashed(trashDir)) {
+      long trashedAt = stamp(photo);
+      if (trashedAt < CLOCK_OK || trashedAt > now + DAY) photo.getParentFile().renameTo(newBox(trashDir, now));
+      else if (now - trashedAt > KEEP_MS && deleteForever(photo, trashDir)) deleted++;
     }
-    return n;
+    return deleted;
   }
 
   /**
@@ -312,7 +315,7 @@ public final class Sorter {
     public Dir(File dir) {
       this.dir = dir;
       String[] all = dir.list();
-      if (all != null) for (String n : all) add(n);
+      if (all != null) for (String name : all) add(name);
     }
 
     private Dir(File dir, String name) {
@@ -323,21 +326,21 @@ public final class Sorter {
     /**
      * A view that knows of one file only, for moving it without its companions.
      */
-    static Dir only(File f) {
-      return new Dir(f.getParentFile(), f.getName());
+    static Dir only(File file) {
+      return new Dir(file.getParentFile(), file.getName());
     }
 
-    private static String key(String s) {
-      return s.toLowerCase(Locale.ROOT);
+    private static String key(String name) {
+      return name.toLowerCase(Locale.ROOT);
     }
 
-    void add(String n) {
-      if (n.lastIndexOf('.') > 0) byStem.computeIfAbsent(key(stem(n)), k -> new TreeSet<>()).add(n);
+    void add(String name) {
+      if (name.lastIndexOf('.') > 0) byStem.computeIfAbsent(key(stem(name)), key -> new TreeSet<>()).add(name);
     }
 
-    void remove(String n) {
-      Set<String> g = byStem.get(key(stem(n)));
-      if (g != null) g.remove(n);
+    void remove(String name) {
+      Set<String> group = byStem.get(key(stem(name)));
+      if (group != null) group.remove(name);
     }
 
     /**
@@ -350,17 +353,17 @@ public final class Sorter {
     }
 
     private void collect(String stem, Set<String> out) {
-      for (String n : byStem.getOrDefault(key(stem), Collections.emptySet())) if (out.add(n)) collect(n, out);
+      for (String name : byStem.getOrDefault(key(stem), Collections.emptySet())) if (out.add(name)) collect(name, out);
     }
 
     /**
      * For display: " + xmp, txt", or nothing.
      */
     public String extras(File photo) {
-      StringBuilder b = new StringBuilder();
-      for (String n : group(stem(photo.getName())))
-        if (!n.equals(photo.getName())) b.append(b.length() == 0 ? " + " : ", ").append(n.substring(n.lastIndexOf('.') + 1));
-      return b.toString();
+      StringBuilder text = new StringBuilder();
+      for (String name : group(stem(photo.getName())))
+        if (!name.equals(photo.getName())) text.append(text.length() == 0 ? " + " : ", ").append(name.substring(name.lastIndexOf('.') + 1));
+      return text.toString();
     }
   }
 }
