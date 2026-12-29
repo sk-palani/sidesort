@@ -16,6 +16,9 @@ The home screen starts empty. Each folder added becomes a card with its own sett
 | Double-tap | Favourite (5 stars), or add / remove the prefix if chosen for that card |
 
 - The grid does the same for several photos at once.
+- **Select all** above the grid selects every photo listed, and then becomes *Select none*.
+- **Scroll position:** the grid opens where it was left, for each card, also after closing the app. It looks for the photos that were on the screen; if they are all gone, it opens equally far down. A grid left at the top stays at the top, so new photos are seen.
+- **Back** from a photo opened in the grid returns to the grid; otherwise it returns to the cards.
 - **Order:** newest first, by the date of the file. The button above the grid changes it to oldest first, by name or folder by folder. It is remembered for each card and also used one by one.
 - **Marks in the grid:** a bright star is a favourite (5 stars), a star with a number is a lower rating, and a label means the name starts with the card's prefix.
 - **Undo** covers the last 100 steps.

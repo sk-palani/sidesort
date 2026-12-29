@@ -15,6 +15,7 @@ rm -rf build; mkdir -p build/gen build/classes build/test build/dex build/tmp
 javac -Xlint:all -d build/test src/io/github/sk_palani/sidesort/files/*.java test/io/github/sk_palani/sidesort/files/*.java
 java -cp build/test io.github.sk_palani.sidesort.files.SorterTest build/tmp
 java -cp build/test io.github.sk_palani.sidesort.files.ChangesTest build/tmp
+java -cp build/test io.github.sk_palani.sidesort.files.PlaceTest
 mkdir build/pics; python3 -I test/make_pictures.py build/pics; java -cp build/test io.github.sk_palani.sidesort.files.RatingTest build/pics
 mkdir build/pics2; python3 -I test/make_pictures.py build/pics2; java -cp build/test io.github.sk_palani.sidesort.files.DuplicatesTest build/pics2
 if [ "${1:-}" = test ]; then echo "All tests passed"; exit 0; fi

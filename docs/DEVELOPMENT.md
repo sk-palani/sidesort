@@ -22,6 +22,7 @@ By running `get_tools.sh` you accept the [Android SDK licence](https://developer
 | `files/Rating.java` | Reads and writes star ratings in XMP and JPEG; compares pictures |
 | `files/Xmp.java`, `files/Jpeg.java` | The rating inside XMP text; the parts of a JPEG header |
 | `files/Duplicates.java` | Finds exact copies and trashes them safely |
+| `files/Place.java` | Finds the same row of the grid again after photos were added or moved |
 | `ui/MainActivity.java` | Screens and actions |
 | `ui/Cards.java` | Saved settings of each card, kept photos and undo steps |
 | `ui/PhotoView.java`, `ui/PhotoGrid.java` | Swipe view and grid |

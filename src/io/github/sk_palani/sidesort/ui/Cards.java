@@ -6,9 +6,11 @@ import java.util.*;
 import android.content.Context;
 import android.content.SharedPreferences;
 import io.github.sk_palani.sidesort.files.Changes;
+import io.github.sk_palani.sidesort.files.Place;
 import io.github.sk_palani.sidesort.files.Sorter;
 import org.json.JSONArray;
 import org.json.JSONException;
+import org.json.JSONObject;
 
 /**
  * What the app remembers: the cards with their settings, the photos kept in each folder, and the steps for undo.
@@ -127,6 +129,36 @@ final class Cards implements Changes.Marks {
 
   void setOrder(File card, int order) {
     prefs.edit().putInt("order:" + card.getPath(), order).apply();
+  }
+
+  /**
+   * How far the grid was scrolled, or null if that is not known.
+   */
+  Place place(File card) {
+    try {
+      JSONObject saved = new JSONObject(prefs.getString("place:" + card.getPath(), "{}"));
+      JSONArray  names = saved.getJSONArray("seen");
+      List<File> seen  = new ArrayList<>();
+      for (int index = 0; index < names.length(); index++) seen.add(new File(names.getString(index)));
+      return new Place(seen, saved.getInt("index"), saved.getInt("total"), saved.getInt("offset"));
+    } catch (JSONException exception) {
+      return null;
+    }
+  }
+
+  void setPlace(File card, Place place) {
+    JSONArray names = new JSONArray();
+    for (File file : place.seen) names.put(file.getPath());
+    try {
+      prefs.edit().putString("place:" + card.getPath(), new JSONObject().put("seen", names).put("index", place.index)
+          .put("total", place.total).put("offset", place.offset).toString()).apply();
+    } catch (JSONException exception) {
+      forgetPlace(card);
+    }
+  }
+
+  void forgetPlace(File card) {
+    prefs.edit().remove("place:" + card.getPath()).apply();
   }
 
   boolean showAll() {

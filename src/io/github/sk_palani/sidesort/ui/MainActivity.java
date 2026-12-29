@@ -33,10 +33,12 @@ import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.widget.*;
 import io.github.sk_palani.sidesort.R;
 import io.github.sk_palani.sidesort.files.Changes;
 import io.github.sk_palani.sidesort.files.Duplicates;
+import io.github.sk_palani.sidesort.files.Place;
 import io.github.sk_palani.sidesort.files.Rating;
 import io.github.sk_palani.sidesort.files.Sorter;
 
@@ -87,6 +89,8 @@ public final class MainActivity extends Activity {
   private Drawable  nextImage;
   private PhotoView photo;
   private PhotoGrid grid;
+  private boolean   fromGrid; // the photo was opened from the grid, so Back returns there
+  private View      selectAll;
   private TextView  title, subtitle;
   private View                        done;
   private FrameLayout                 hint;
@@ -130,6 +134,7 @@ public final class MainActivity extends Activity {
       state.putString("folder", folder.getPath());
       state.putInt("screen", screen);
       state.putInt("pos", pos);
+      state.putBoolean("fromGrid", fromGrid);
     }
   }
 
@@ -150,6 +155,12 @@ public final class MainActivity extends Activity {
   }
 
   @Override
+  protected void onPause() {
+    rememberPlace();
+    super.onPause();
+  }
+
+  @Override
   protected void onDestroy() {
     work.shutdown(); // lets moves already started finish
     look.shutdownNow();
@@ -163,17 +174,19 @@ public final class MainActivity extends Activity {
     if (grid != null && !grid.selected.isEmpty()) {
       grid.selected.clear();
       selectionChanged();
-    } else if (screen != HOME) showHome();
+    } else if (screen == SINGLE && fromGrid) showGrid();
+    else if (screen != HOME) showHome();
     else super.onBackPressed();
   }
 
   private void leave(int next) {
+    rememberPlace();
     request++;
     screen = next;
     photo  = null;
     grid   = null;
     title  = subtitle = null;
-    done   = undoButton = prefixButton = restoreButton = null;
+    done   = undoButton = prefixButton = restoreButton = selectAll = null;
     hint   = null;
     copies = null;
     Arrays.fill(actions, null);
@@ -206,9 +219,10 @@ public final class MainActivity extends Activity {
         View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
     cards = new Cards(this);
     if (state != null && state.getString("folder") != null) {
-      folder = new File(state.getString("folder"));
-      screen = state.getInt("screen");
-      pos    = state.getInt("pos");
+      folder   = new File(state.getString("folder"));
+      screen   = state.getInt("screen");
+      pos      = state.getInt("pos");
+      fromGrid = state.getBoolean("fromGrid");
     }
   }
 
@@ -353,6 +367,7 @@ public final class MainActivity extends Activity {
         cards.setOrder(cardFolder, order);
         pos  = 0;
         grid = null; // so the new order starts at the top
+        cards.forgetPlace(cardFolder);
         reload(null);
       };
       String under = order == Sorter.FOLDER ? "Oldest first in each" : null;
@@ -375,10 +390,11 @@ public final class MainActivity extends Activity {
   }
 
   private void openFolder(File chosen) {
-    folder = chosen;
-    photos = new ArrayList<>();
-    pos    = 0;
-    screen = SINGLE;
+    folder   = chosen;
+    photos   = new ArrayList<>();
+    pos      = 0;
+    screen   = SINGLE;
+    fromGrid = false;
     reload(null);
   }
 
@@ -586,7 +602,7 @@ public final class MainActivity extends Activity {
   }
 
   private void showGrid() {
-    int first = grid != null ? grid.getFirstVisiblePosition() : pos;
+    final int current = screen == SINGLE ? pos : 0;
     leave(GRID);
     FrameLayout stage = new FrameLayout(this);
     grid = makeGrid(photos, false);
@@ -597,14 +613,62 @@ public final class MainActivity extends Activity {
       message(empty);
       stage.addView(empty, new FrameLayout.LayoutParams(-1, -1));
     }
-    LinearLayout layout = chrome(stage, R.drawable.ic_image, "One by one", this::showSingle), bar = ui.row();
+    LinearLayout layout = chrome(stage, R.drawable.ic_image, "One by one", () -> openPhoto(pos)), bar = ui.row();
     bar.addView(ui.pill(ORDERS[cards.order(folder)], R.drawable.ic_sort, ui.card, ui.text, view -> chooseOrder()),
+        new LinearLayout.LayoutParams(-2, ui.dp(40)));
+    bar.addView(new View(this), Ui.share(1));
+    bar.addView(selectAll = ui.pill("Select all", R.drawable.ic_check, ui.card, ui.text, view -> selectAll()),
         new LinearLayout.LayoutParams(-2, ui.dp(40)));
     bar.setPadding(ui.dp(12), 0, ui.dp(12), ui.dp(8));
     layout.addView(bar, 1);
     setContentView(layout);
-    grid.setSelection(first);
+    scrollBack(grid, current);
     selectionChanged();
+  }
+
+  private void openPhoto(int index) {
+    pos = index;
+    showSingle();
+    fromGrid = true;
+  }
+
+  /**
+   * Selects every photo in the grid, or none if they all were.
+   */
+  private void selectAll() {
+    if (busy) return;
+    boolean all = grid.selected.containsAll(photos);
+    grid.selected.clear();
+    if (!all) grid.selected.addAll(photos);
+    selectionChanged();
+  }
+
+  /**
+   * Notes how far the grid is scrolled, for the next time this card's grid is shown.
+   */
+  private void rememberPlace() {
+    if (screen != GRID || grid == null || grid.getChildCount() == 0) return;
+    int first = grid.getFirstVisiblePosition(), end = Math.min(grid.getLastVisiblePosition() + 1, grid.items.size());
+    if (first < end) cards.setPlace(folder, new Place(new ArrayList<>(grid.items.subList(first, end)),
+        first, grid.items.size(), -grid.getChildAt(0).getTop()));
+  }
+
+  /**
+   * Scrolls a new grid to where it was. The photo just looked at is always in view.
+   */
+  private void scrollBack(PhotoGrid shown, int current) {
+    final Place place = cards.place(folder);
+    shown.setSelection(place == null ? current : place.find(photos));
+    shown.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+      @Override
+      public boolean onPreDraw() { // once the rows are laid out, before they are seen
+        shown.getViewTreeObserver().removeOnPreDrawListener(this);
+        if (place != null) shown.scrollListBy(place.offset);
+        if (current > 0 && (current < shown.getFirstVisiblePosition() || current > shown.getLastVisiblePosition()))
+          shown.setSelection(current);
+        return true;
+      }
+    });
   }
 
   // ---- One photo ----
@@ -771,10 +835,7 @@ public final class MainActivity extends Activity {
 
       @Override
       public void onOpen(int index) {
-        if (!busy) {
-          pos = index;
-          showSingle();
-        }
+        if (!busy) openPhoto(index);
       }
     });
     newGrid.items      = items;
@@ -862,6 +923,8 @@ public final class MainActivity extends Activity {
     title.setText(count > 0 ? count + " selected" : folder.getName());
     subtitle.setText(count > 0 ? "Swipe a selected photo, or use the buttons" : photos.isEmpty() ? label(folder)
         : photos.size() + (cards.showAll() ? " photos" : " left") + ". Hold one to select");
+    ((TextView) ((ViewGroup) selectAll).getChildAt(1)).setText(count > 0 && count == photos.size() ? "Select none" : "Select all");
+    enable(selectAll, !photos.isEmpty());
     refreshButtons();
   }
 
