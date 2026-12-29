@@ -5,7 +5,7 @@ SideSort sorts camera photos into folders with a swipe. It is for people who kee
 Designs: [`docs/screens/`](screens/), starting with the [screen map](screens/png/wireframes/0-flow.png).
 
 ## Cards
-The home screen starts empty. Each folder added becomes a card with its own settings: left folder, right folder, subfolders on or off, prefix, and what double-tap does.
+The home screen starts empty. Each folder added becomes a card with its own settings: left folder, right folder, subfolders on or off, prefix, and what double-tap does. A label shows whether *Subfolders* are included or it is *This folder only*. A card with nothing left to sort is quieter: a faded picture and a grey tick.
 
 ## Actions
 | Gesture | Action |
@@ -23,6 +23,7 @@ The home screen starts empty. Each folder added becomes a card with its own sett
 - **Order:** newest first, by the date of the file. The button above the grid changes it to oldest first, by name or folder by folder. It is remembered for each card and also used one by one.
 - **Marks in the grid:** a bright star is a favourite (5 stars), a star with a number is a lower rating, and a label means the name starts with the card's prefix.
 - **Undo** covers the last 100 steps.
+- **Changed after Keep:** a kept photo is listed again, marked *changed*, when another program changes it or one of its companions, or adds or removes a companion. A different date or size counts as a change. Ratings, prefixes and undo in SideSort do not. The card shows how many there are, and the grid marks them with a pencil. *Keep* accepts the change. SideSort looks for changes whenever a card or the app is opened.
 - **Show all** also lists photos that were already kept.
 
 ## Files

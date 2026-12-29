@@ -11,7 +11,8 @@ public final class Changes {
   private static final String KEEP = "keep", TRASH = "trash", MOVE = "move", RATE = "rate";
 
   /**
-   * For undo: three texts for each photo, what was done, where it was and where it is now.
+   * For undo: three texts for each photo, what was done, where it was and where it is now. For a photo that was kept
+   * before, the last one is its earlier mark; for a rating, the rating before.
    */
   public final List<String>      steps      = new ArrayList<>();
   /**
@@ -33,27 +34,24 @@ public final class Changes {
   private Changes() {
   }
 
-  /**
-   * Recognises a kept photo by name and date, so a new photo that reuses a name is still shown.
-   */
-  public static String mark(File photo) {
-    return mark(photo.getName(), photo);
-  }
-
-  private static String mark(String name, File dated) {
-    return name + "/" + dated.lastModified();
-  }
-
   // ---- Actions ----
 
   public static Changes keep(List<File> photos, Marks marks) {
-    Changes                changes = new Changes();
-    Map<File, Set<String>> kept    = new HashMap<>();
+    Changes               changes = new Changes();
+    Map<File, Sorter.Dir> dirs    = new HashMap<>();
+    Map<File, Kept>       kept    = new HashMap<>();
+    Map<String, String>   before  = new HashMap<>();
     changes.each(photos, KEEP, photo -> {
-      marksOf(photo.getParentFile(), kept, marks).add(mark(photo));
+      Kept known = keptIn(photo.getParentFile(), kept, marks);
+      before.put(photo.getPath(), known.get(photo));
+      known.add(dirOf(photo, dirs), photo);
       return Collections.singletonList(new File[]{photo, photo});
     });
-    kept.forEach(marks::put);
+    for (int index = 0; index < changes.steps.size(); index += 3) { // undo puts back the mark of a photo kept earlier
+      String mark = before.get(changes.steps.get(index + 1));
+      if (mark != null) changes.steps.set(index + 2, mark);
+    }
+    save(kept, marks);
     return changes;
   }
 
@@ -81,45 +79,53 @@ public final class Changes {
   public static Changes prefix(List<File> photos, String prefix, Marks marks) {
     boolean missing = false;
     for (File photo : photos) missing |= !Sorter.hasPrefix(photo, prefix);
-    final boolean          add     = missing;
-    Changes                changes = new Changes();
-    Map<File, Sorter.Dir>  dirs    = new HashMap<>();
-    Map<File, Set<String>> kept    = new HashMap<>();
+    final boolean         add     = missing;
+    Changes               changes = new Changes();
+    Map<File, Sorter.Dir> dirs    = new HashMap<>();
+    Map<File, Kept>       kept    = new HashMap<>();
     changes.each(photos, MOVE, photo -> {
       List<File[]> pairs = Sorter.setPrefix(dirOf(photo, dirs), photo, prefix, add);
-      renameMarks(pairs, marksOf(photo.getParentFile(), kept, marks));
+      keptIn(photo.getParentFile(), kept, marks).rename(pairs);
       return pairs;
     });
-    kept.forEach(marks::put);
+    save(kept, marks);
     return changes;
   }
 
-  public static Changes rate(List<File> photos, int stars) {
+  /**
+   * Rates photos. Kept ones stay kept, although the files are different now.
+   */
+  public static Changes rate(List<File> photos, int stars, Marks marks) {
     Changes               changes = new Changes();
     Map<File, Sorter.Dir> dirs    = new HashMap<>();
+    Map<File, Kept>       kept    = new HashMap<>();
     for (File photo : photos)
       try {
-        Sorter.Dir dir  = dirOf(photo, dirs);
-        String     note = Rating.write(dir, photo, stars);
+        Sorter.Dir dir   = dirOf(photo, dirs);
+        Kept       known = keptIn(photo.getParentFile(), kept, marks);
+        List<File> still = known.together(dir, photo);
+        String     note  = Rating.write(dir, photo, stars);
         changes.rated.add(photo);
         if (note == null) continue;
+        known.again(dir, still);
         Collections.addAll(changes.steps, RATE, photo.getPath(), note);
         changes.moved.add(new File[]{photo, photo});
         changes.companions.put(photo, dir.extras(photo));
       } catch (IOException | RuntimeException exception) {
         changes.fail(exception);
       }
+    save(kept, marks);
     return changes;
   }
 
   /**
    * Trashes the copies not marked "keep". Each is checked by itself, so one that changed does not hold up the others.
    */
-  public static Changes trashCopies(List<List<Duplicates.Copy>> sets, File trashDir, long now) {
+  public static Changes trashCopies(List<List<Duplicates.Copy>> sets, File trashDir, long now, Marks marks) {
     Changes changes = new Changes();
     for (List<Duplicates.Copy> set : sets)
       for (Duplicates.Copy copy : set)
-        if (!copy.keep) changes.trashCopy(copy, set, trashDir, now);
+        if (!copy.keep) changes.trashCopy(copy, set, trashDir, now, marks);
     return changes;
   }
 
@@ -144,12 +150,12 @@ public final class Changes {
     return dirs.computeIfAbsent(photo.getParentFile(), Sorter.Dir::new);
   }
 
-  private static Set<String> marksOf(File dir, Map<File, Set<String>> kept, Marks marks) {
-    return kept.computeIfAbsent(dir, key -> new HashSet<>(marks.get(key)));
+  private static Kept keptIn(File dir, Map<File, Kept> kept, Marks marks) {
+    return kept.computeIfAbsent(dir, key -> new Kept(marks.get(key)));
   }
 
-  private static void renameMarks(List<File[]> pairs, Set<String> kept) {
-    for (File[] pair : pairs) if (kept.remove(mark(pair[0].getName(), pair[1]))) kept.add(mark(pair[1]));
+  private static void save(Map<File, Kept> kept, Marks marks) {
+    kept.forEach((dir, known) -> marks.put(dir, known.all()));
   }
 
   private void each(List<File> photos, String kind, Step step) {
@@ -176,21 +182,29 @@ public final class Changes {
     error = exception.getMessage();
   }
 
-  private void trashCopy(Duplicates.Copy copy, List<Duplicates.Copy> set, File trashDir, long now) {
+  private void trashCopy(Duplicates.Copy copy, List<Duplicates.Copy> set, File trashDir, long now, Marks marks) {
     List<Duplicates.Copy> one = new ArrayList<>(); // this copy and the kept ones
     for (Duplicates.Copy other : set) if (other.keep || other == copy) one.add(other);
+    File        dir   = copy.file.getParentFile();
+    Set<String> saved = marks.get(dir);
+    Kept        kept  = new Kept(saved);
     try {
+      List<File> still = saved.isEmpty() ? Collections.emptyList() : kept.together(new Sorter.Dir(dir), copy.file);
       for (List<File[]> pairs : Duplicates.trash(one, trashDir, now)) add(TRASH, pairs.get(0)[0], pairs);
+      if (still.isEmpty()) return;
+      kept.again(new Sorter.Dir(dir), still); // a photo of the same name stays kept, although it has one companion less
+      marks.put(dir, kept.all());
     } catch (IOException | RuntimeException exception) {
       fail(exception);
     }
   }
 
   private void takeBack(String kind, File was, String now, Map<File, Sorter.Dir> dirs, Marks marks) throws IOException {
-    File        dir  = was.getParentFile();
-    Set<String> kept = new HashSet<>(marks.get(dir));
-    File        back = was;
-    if (kind.equals(KEEP)) kept.remove(mark(was));
+    File       dir   = was.getParentFile();
+    Kept       kept  = new Kept(marks.get(dir));
+    List<File> still = kind.equals(KEEP) ? Collections.emptyList() : kept.together(dirOf(was, dirs), was);
+    File       back  = was;
+    if (kind.equals(KEEP)) kept.set(was, now.equals(was.getPath()) ? null : now);
     else if (kind.equals(RATE)) {
       Rating.undo(dirOf(was, dirs), was, now);
       moved.add(new File[]{was, was});
@@ -198,11 +212,13 @@ public final class Changes {
       File         photo = new File(now);
       List<File[]> pairs = kind.equals(TRASH) ? Sorter.restore(photo)
           : Sorter.putBack(dirOf(photo, dirs), photo, dirOf(was, dirs), Sorter.stem(was.getName()));
-      renameMarks(pairs, kept);
+      if (kind.equals(TRASH)) for (File[] pair : pairs) dirOf(was, dirs).add(pair[1].getName());
+      kept.rename(pairs);
       moved.addAll(pairs);
       back = pairs.get(0)[1];
     }
-    marks.put(dir, kept);
+    kept.again(dirOf(was, dirs), still);
+    marks.put(dir, kept.all());
     putBack = back;
   }
 

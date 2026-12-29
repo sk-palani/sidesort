@@ -19,6 +19,7 @@ By running `get_tools.sh` you accept the [Android SDK licence](https://developer
 |---|---|
 | `files/Sorter.java` | Moves, companions, folder tree, prefix, trash, restore |
 | `files/Changes.java` | One action on many photos (keep, move, trash, prefix, rate) and its undo |
+| `files/Kept.java` | Recognises kept photos, and whether they or their companions were changed since |
 | `files/Rating.java` | Reads and writes star ratings in XMP and JPEG; compares pictures |
 | `files/Xmp.java`, `files/Jpeg.java` | The rating inside XMP text; the parts of a JPEG header |
 | `files/Duplicates.java` | Finds exact copies and trashes them safely |

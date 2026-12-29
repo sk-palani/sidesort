@@ -108,15 +108,18 @@ def pill(centre, top, label, icon_name, fill=None, ink=None, height=56):
 
 
 def chip(left, top, on):
-    label, ink = ('Subfolders', colours['accent']) if on else ('No subfolders', colours['dim'])
+    label, ink = ('Subfolders', colours['accent']) if on else ('This folder only', colours['dim'])
     width = text_width(label, 13) + 34
     box = tint(left, top, width, 23, 11.5, colours['accent'], .18) if on else rect(left, top, width, 23, 11.5, stroke=colours['dim'], opacity=.8)
     return box + icon('tree' if on else 'folder', left + 8, top + 3.5, 16, ink) + text(left + 30, top + 16, label, 13, fill=ink)
 
 
 def folder_card(top, name, count, deep, line, kind):
-    return group('card-' + name.lower(), surface(16, top, 380, 100, 24), photo(28, top + 12, 76, 76, 16, kind), text(120, top + 34, name, 19, True),
-                 text(120, top + 58, count, 15, fill=colours['accent']), chip(120 + text_width(count, 15) + 10, top + 42, deep), text(120, top + 82, line, 14, fill=colours['dim']),
+    done = count == 'Done'
+    left = 142 if done else 120
+    status = (icon('check', 120, top + 44, 18, colours['dim']) if done else '') + text(left, top + 58, count, 15, fill=colours['dim' if done else 'accent'])
+    return group('card-' + name.lower(), surface(16, top, 380, 100, 24), photo(28, top + 12, 76, 76, 16, kind, .5 if done else 1), text(120, top + 34, name, 19, True),
+                 status, chip(left + text_width(count, 15) + 10, top + 42, deep), text(120, top + 82, line, 14, fill=colours['dim']),
                  icon('more', 358, top + 38))
 
 
@@ -143,8 +146,8 @@ def tools(stars):
 
 def home_cards():
     return (title_bar() + folder_card(108, 'Camera', '248 new', True, '←  Best     Family  →', 'dusk')
-            + folder_card(220, 'Trips', '36 new', True, '←  Album     Later  →', 'peaks')
-            + folder_card(332, 'Downloads', 'All done', False, '←  Best     not set  →', 'sea') + pill(206, 780, 'Add folder', 'add'))
+            + folder_card(220, 'Trips', '2 changed', True, '←  Album     Later  →', 'peaks')
+            + folder_card(332, 'Downloads', 'Done', False, '←  Best     not set  →', 'sea') + pill(206, 780, 'Add folder', 'add'))
 
 
 # ---------- screens ----------
@@ -188,8 +191,9 @@ def swipe():
             + group('hint', icon('left', 168, 350, 76, ink), text(206, 458, 'Best', 24, True, ink, 'middle')) + tools(4))
 
 
-def marks(left, top, stars, prefixed):
-    """What double-tap did: a bright star for favourite, star and number for a lower rating, a label for the prefix."""
+def marks(left, top, stars, prefixed, changed):
+    """What double-tap did: a bright star for favourite, star and number for a lower rating, a label for the prefix.
+    A pencil marks a kept photo that another program changed."""
     parts = []
     if stars:
         width, fill, ink = (24, colours['accent'], colours['on']) if stars == 5 else (38, colours['text'], colours['bg'])
@@ -197,6 +201,9 @@ def marks(left, top, stars, prefixed):
         left += width + 4
     if prefixed:
         parts.append(rect(left, top, 24, 24, 12, colours['text']) + icon('label', left + 4, top + 4, 16, colours['bg']))
+        left += 28
+    if changed:
+        parts.append(rect(left, top, 24, 24, 12, colours['text']) + icon('changed', left + 4, top + 4, 16, colours['bg']))
     return ''.join(parts)
 
 
@@ -218,8 +225,8 @@ def tiles(top, items, foot):
 
 def grid():
     kinds = ['dusk', 'dusk', 'sea', 'sea', 'peaks', 'field', 'mist', 'night', 'night', 'field', 'peaks', 'dusk']
-    stars, prefixed = {0: 4, 4: 5, 5: 5, 8: 3}, (2, 5)
-    items = [(kind, ('FAV_' if index in prefixed else '') + f'IMG_{2052 - index}.jpg', index in (0, 1, 4), stars.get(index, 0), index in prefixed) for index, kind in enumerate(kinds)]
+    stars, prefixed, changed = {0: 4, 4: 5, 5: 5, 8: 3}, (2, 5), (3, 8)
+    items = [(kind, ('FAV_' if index in prefixed else '') + f'IMG_{2052 - index}.jpg', index in (0, 1, 4), stars.get(index, 0), index in prefixed, index in changed) for index, kind in enumerate(kinds)]
     order = group('sort', surface(12, 98, text_width('Newest first', 16) + 64, 40, 20), icon('sort', 28, 107, 22), text(58, 124, 'Newest first', 16, True))
     left  = WIDTH - 76 - text_width('Select all', 16)
     every = group('select-all', surface(left, 98, text_width('Select all', 16) + 64, 40, 20), icon('check', left + 16, 107, 22), text(left + 46, 124, 'Select all', 16, True))

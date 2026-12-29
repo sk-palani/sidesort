@@ -38,6 +38,7 @@ import android.widget.*;
 import io.github.sk_palani.sidesort.R;
 import io.github.sk_palani.sidesort.files.Changes;
 import io.github.sk_palani.sidesort.files.Duplicates;
+import io.github.sk_palani.sidesort.files.Kept;
 import io.github.sk_palani.sidesort.files.Place;
 import io.github.sk_palani.sidesort.files.Rating;
 import io.github.sk_palani.sidesort.files.Sorter;
@@ -85,7 +86,8 @@ public final class MainActivity extends Activity {
   private          File              folder;
   private          List<File>        photos  = new ArrayList<>();
   private          Map<File, String> extras  = new HashMap<>(); // companions, for display: " + xmp"
-  private          Set<File>         handled = new HashSet<>();
+  private          Set<File>         handled = new HashSet<>(); // kept and not changed since
+  private          Set<File>         changed = new HashSet<>(); // kept, but changed since by another program
   private          boolean           asked, busy;
   private File      nextFile;               // preloaded photo; both used only on the look thread
   private Drawable  nextImage;
@@ -204,10 +206,10 @@ public final class MainActivity extends Activity {
     setContentView(layout);
   }
 
-  private static String status(List<File> all, int fresh) {
+  private static String status(List<File> all, int fresh, int changed) {
     if (all == null) return "Folder not found";
     if (all.isEmpty()) return "No photos";
-    return fresh == 0 ? "All done" : fresh + " new";
+    return fresh > 0 ? fresh + " new" : changed > 0 ? changed + " changed" : "Done";
   }
 
   @Override
@@ -283,41 +285,65 @@ public final class MainActivity extends Activity {
     LinearLayout state = ui.row();
     state.addView(ui.one(count));
     boolean deep = cards.subfolders(cardFolder);
-    state.addView(ui.chip(deep ? R.drawable.ic_tree : R.drawable.ic_folder, deep ? "Subfolders" : "No subfolders", deep),
-        ui.gap(-2, -2, 12, 2, 0, 2));
+    state.addView(ui.chip(deep ? R.drawable.ic_tree : R.drawable.ic_folder, deep ? "Subfolders" : "This folder only", deep),
+        ui.gap(-2, -2, 10, 2, 0, 2));
     lines.addView(state);
+    TextView edited = ui.text("", 15, ui.accent, false); // a line of its own, as a phone has no room for both numbers in one
+    edited.setVisibility(View.GONE);
+    lines.addView(edited);
     File left = cards.target(LEFT, cardFolder), right = cards.target(RIGHT, cardFolder);
     lines.addView(ui.one(ui.text(left == null && right == null ? label(cardFolder)
         : "←  " + nameOrNotSet(left) + "     " + nameOrNotSet(right) + "  →", 14, ui.dim, false)));
     cardView.addView(lines, Ui.share(-2));
     cardView.addView(ui.iconButton(R.drawable.ic_more, "Options for " + cardFolder.getName(), view -> folderOptions(cardFolder)));
     work.execute(() -> {
-      if (thisRequest == request) fillCard(cardFolder, thisRequest, count, pic);
+      if (thisRequest == request) fillCard(cardFolder, thisRequest, count, edited, pic);
     });
     return cardView;
   }
 
   /**
-   * Counts the new photos of a card and shows the one it will open at. Runs on the work thread.
+   * Counts the new and the changed photos of a card and shows the one it will open at. Runs on the work thread.
    */
-  private void fillCard(File cardFolder, int thisRequest, TextView count, ImageView pic) {
+  private void fillCard(File cardFolder, int thisRequest, TextView count, TextView edited, ImageView pic) {
     List<File> all   = cardFolder.isDirectory() ? Sorter.photosIn(cardFolder, skipped(cardFolder), cards.subfolders(cardFolder)) : null;
     List<File> fresh = new ArrayList<>();
-    if (all != null)
-      for (File file : all) if (!cards.get(file.getParentFile()).contains(Changes.mark(file))) fresh.add(file);
-    final String     status = status(all, fresh.size());
+    int        dirty = 0;
+    if (all != null) {
+      Map<File, Kept.State> states = Kept.states(all, Sorter.Dir::new, cards);
+      for (File file : all) if (states.get(file) != Kept.State.KEPT) fresh.add(file);
+      dirty = Collections.frequency(states.values(), Kept.State.CHANGED);
+    }
+    final String     status = status(all, fresh.size() - dirty, dirty);
+    final String     also   = dirty > 0 && fresh.size() > dirty ? dirty + " changed" : null;
     final List<File> shown  = fresh.isEmpty() || cards.showAll() ? all : fresh;
     if (shown != null) Sorter.sort(shown, cards.order(cardFolder));
     final int current = shown == null ? 0 : find(cards.place(cardFolder, cards.inGrid(cardFolder)), shown);
     runOnUiThread(() -> {
       if (thisRequest != request) return;
       count.setText(status);
+      if (all != null && !all.isEmpty() && fresh.isEmpty()) finished(count, pic);
+      edited.setText(also);
+      edited.setVisibility(also == null ? View.GONE : View.VISIBLE);
       if (shown != null && !shown.isEmpty()) thumbnail(shown.get(current), pic, () -> {
         pic.setPadding(0, 0, 0, 0);
         pic.setImageTintList(null);
         pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
       });
     });
+  }
+
+  /**
+   * Makes a card with nothing left to sort quieter: a faded picture, as for kept photos in the grid, and a grey tick.
+   */
+  private void finished(TextView count, ImageView pic) {
+    Drawable tick = getDrawable(R.drawable.ic_check);
+    tick.setTint(ui.dim);
+    tick.setBounds(0, 0, ui.dp(18), ui.dp(18));
+    count.setCompoundDrawables(tick, null, null, null);
+    count.setCompoundDrawablePadding(ui.dp(4));
+    count.setTextColor(ui.dim);
+    pic.setAlpha(.5f);
   }
 
   private void addFolder() {
@@ -419,29 +445,24 @@ public final class MainActivity extends Activity {
       forgetNames();
       List<File>             show  = new ArrayList<>();
       Set<File>              old   = new HashSet<>();
+      Set<File>              dirty = new HashSet<>();
       Map<File, String>      with  = new HashMap<>();
-      Map<File, Set<String>> live  = new HashMap<>(); // handled marks are stored with the folder each photo is in
       List<File> found = Sorter.photosIn(cardFolder, skipped(cardFolder), cards.subfolders(cardFolder));
       Sorter.sort(found, order);
+      Map<File, Kept.State> states = Kept.states(found, this::names, cards);
       for (File file : found) {
-        File dir = file.getParentFile();
-        with.put(file, names(dir).extras(file));
-        Set<String> marks   = cards.get(dir), seen = live.computeIfAbsent(dir, key -> new HashSet<>());
-        boolean     wasKept = !marks.isEmpty() && marks.contains(Changes.mark(file));
-        if (wasKept) {
-          seen.add(Changes.mark(file));
-          old.add(file);
-        }
-        if (all || !wasKept) show.add(file);
+        with.put(file, names(file.getParentFile()).extras(file));
+        Kept.State state = states.get(file);
+        if (state == Kept.State.KEPT) old.add(file);
+        else if (state == Kept.State.CHANGED) dirty.add(file);
+        if (all || state != Kept.State.KEPT) show.add(file);
       }
-      for (Map.Entry<File, Set<String>> entry : live.entrySet()) // forget handled photos that are gone
-        if (entry.getValue().size() < cards.get(entry.getKey()).size())
-          cards.put(entry.getKey(), entry.getValue());
       runOnUiThread(() -> {
         if (thisRequest != request || !cardFolder.equals(folder)) return;
         photos  = show;
         extras  = with;
         handled = old;
+        changed = dirty;
         ratings.clear();
         int index = focus == null ? -1 : photos.indexOf(focus);
         if (index >= 0) pos = index;
@@ -828,8 +849,10 @@ public final class MainActivity extends Activity {
     }
     File file = photos.get(pos);
     title.setText(name(file) + extra(file));
-    subtitle.setText(cards.showAll() ? (pos + 1) + " of " + photos.size() + (handled.contains(file) ? "  ·  kept" : "  ·  new")
-        : photos.size() + " left in " + folder.getName());
+    boolean dirty = changed.contains(file);
+    subtitle.setText(cards.showAll()
+        ? (pos + 1) + " of " + photos.size() + (dirty ? "  ·  changed" : handled.contains(file) ? "  ·  kept" : "  ·  new")
+        : photos.size() + " left in " + folder.getName() + (dirty ? "  ·  changed" : ""));
   }
 
   /**
@@ -1184,7 +1207,7 @@ public final class MainActivity extends Activity {
     final List<List<Duplicates.Copy>> sets = copies;
     subtitle.setText("Checking once more and moving…");
     work.execute(() -> {
-      Changes changes = Changes.trashCopies(sets, trashDir, System.currentTimeMillis());
+      Changes changes = Changes.trashCopies(sets, trashDir, System.currentTimeMillis(), cards);
       forgetNames();
       tellGallery(changes.moved);
       runOnUiThread(() -> {
@@ -1269,7 +1292,7 @@ public final class MainActivity extends Activity {
     if (busy || files.isEmpty()) return;
     busy = true;
     work.execute(() -> {
-      Changes changes = Changes.rate(files, rating);
+      Changes changes = Changes.rate(files, rating, cards);
       forgetNames();
       tellGallery(changes.moved);
       runOnUiThread(() -> {
@@ -1371,6 +1394,7 @@ public final class MainActivity extends Activity {
     if (extras.containsKey(was)) extras.put(now, extras.remove(was));
     if (ratings.containsKey(was)) ratings.put(now, ratings.remove(was));
     if (handled.remove(was)) handled.add(now);
+    if (changed.remove(was)) changed.add(now);
     int index = photos.indexOf(was);
     if (index >= 0) photos.set(index, now);
     if (grid != null && grid.selected.remove(was)) grid.selected.add(now);
@@ -1384,6 +1408,7 @@ public final class MainActivity extends Activity {
     for (File[] pair : moved) gone.add(pair[0]);
     if (keep) handled.addAll(gone);
     else handled.removeAll(gone);
+    changed.removeAll(gone);
     if (keep && cards.showAll()) pos++; // stays in the list, so go on to the next
     else photos.removeAll(gone);
     if (grid != null) grid.selected.removeAll(gone);
@@ -1522,6 +1547,7 @@ public final class MainActivity extends Activity {
   private final class Tile extends LinearLayout {
     private final ImageView pic = ui.icon(0, 0, null), badge = ui.icon(R.drawable.ic_check, ui.onAccent, null);
     private final ImageView label = ui.icon(R.drawable.ic_label, ui.bg, "Prefixed"), star = ui.icon(R.drawable.ic_star, ui.onAccent, null);
+    private final ImageView edited = ui.icon(R.drawable.ic_changed, ui.bg, "Changed since it was kept");
     private final TextView count = ui.text("", 13, ui.bg, true), text = ui.one(ui.text("", 12, ui.text, false));
     private final LinearLayout rated = ui.row(), marks = ui.row();
     private final FrameLayout frame = new FrameLayout(MainActivity.this);
@@ -1541,6 +1567,7 @@ public final class MainActivity extends Activity {
       badgeParams.setMargins(0, ui.dp(6), ui.dp(6), 0);
       frame.addView(badge, badgeParams);
       // What double-tap or the buttons did, on the picture itself: a star for the rating, a label for the prefix.
+      // The pencil is for a kept photo that another program changed.
       rated.setGravity(Gravity.CENTER);
       rated.setMinimumWidth(ui.dp(24));
       rated.addView(star, new LinearLayout.LayoutParams(ui.dp(16), ui.dp(16)));
@@ -1548,7 +1575,10 @@ public final class MainActivity extends Activity {
       marks.addView(rated, ui.gap(-2, ui.dp(24), 0, 0, 4, 0));
       label.setBackground(ui.shape(ui.text, 12));
       label.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
-      marks.addView(label, new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)));
+      marks.addView(label, ui.gap(ui.dp(24), ui.dp(24), 0, 0, 4, 0));
+      edited.setBackground(ui.shape(ui.text, 12));
+      edited.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
+      marks.addView(edited, new LinearLayout.LayoutParams(ui.dp(24), ui.dp(24)));
       FrameLayout.LayoutParams marksParams = new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.START);
       marksParams.setMargins(ui.dp(6), 0, 0, ui.dp(6));
       frame.addView(marks, marksParams);
@@ -1568,6 +1598,7 @@ public final class MainActivity extends Activity {
       pic.setAlpha(old && !on ? .5f : 1f);
       text.setText(bin ? Sorter.daysLeft(file, System.currentTimeMillis()) + " days left" : name(file) + extra(file));
       String prefix = bin ? null : cards.prefix(folder);
+      edited.setVisibility(!bin && changed.contains(file) ? VISIBLE : GONE);
       label.setVisibility(prefix != null && Sorter.hasPrefix(file, prefix) ? VISIBLE : GONE);
       Runnable rating = () -> showRating(bin ? 0 : ratings.getOrDefault(file, 0));
       rating.run();

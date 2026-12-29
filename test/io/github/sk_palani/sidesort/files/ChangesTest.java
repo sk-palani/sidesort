@@ -28,7 +28,12 @@ public class ChangesTest {
     }
 
     boolean has(File photo) {
-      return get(photo.getParentFile()).contains(Changes.mark(photo));
+      return state(photo) == Kept.State.KEPT;
+    }
+
+    Kept.State state(File photo) {
+      File dir = photo.getParentFile();
+      return new Kept(get(dir)).state(new Sorter.Dir(dir), photo);
     }
   }
 
@@ -113,10 +118,10 @@ public class ChangesTest {
   static void rate(File root) throws Exception {
     File    dir   = new File(root, "rate"), photo = put(dir, "a.png"), gone = new File(dir, "gone.png");
     Memory  marks = new Memory();
-    Changes rated = Changes.rate(Arrays.asList(gone, photo), 4);
+    Changes rated = Changes.rate(Arrays.asList(gone, photo), 4, marks);
     ok(rated.rated.equals(Collections.singleton(photo)) && rated.problem() != null, "rate: one missing photo does not stop the rest");
     ok(rated.companions.get(photo).equals(" + xmp") && Rating.read(new Sorter.Dir(dir), photo) == 4, "rate: 4 stars in a new .xmp");
-    Changes again = Changes.rate(Collections.singletonList(photo), 4);
+    Changes again = Changes.rate(Collections.singletonList(photo), 4, marks);
     ok(again.rated.contains(photo) && again.steps.isEmpty(), "rate: same rating leaves nothing to undo");
     undo(rated, marks);
     ok(list(dir).equals("a.png"), "rate: undone");
@@ -129,7 +134,7 @@ public class ChangesTest {
         () -> false, percent -> {
         });
     Files.write(second.toPath(), "changed".getBytes());
-    Changes trashed = Changes.trashCopies(sets, bin, NOW);
+    Changes trashed = Changes.trashCopies(sets, bin, NOW, new Memory());
     ok(best.exists() && second.exists() && !third.exists() && trashed.steps.size() == 3 && trashed.problem() != null,
         "copies: one that changed is left alone, the other is trashed");
     undo(trashed, new Memory());

@@ -193,6 +193,7 @@ final class Ui {
     int ink = on ? accent : dim;
     chip.addView(icon(icon, ink, null), new LinearLayout.LayoutParams(dp(16), dp(16)));
     TextView label = one(text(title, 13, ink, false));
+    label.setEllipsize(TextUtils.TruncateAt.END);
     label.setPadding(dp(6), 0, 0, 0);
     chip.addView(label);
     GradientDrawable background = shape(on ? alpha(accent, .18f) : 0, 14);

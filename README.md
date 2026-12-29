@@ -23,10 +23,12 @@ come along. It works fully offline and has no internet permission.
   created
 - **Star ratings saved as XMP**, in the sidecar or inside the JPEG, not locked in the app. Double-tap gives 5 stars
 - **Only new photos are listed**: what you have already sorted stays out of the way, with *Show all* to bring it back
+- **Notices outside changes**: a kept photo is listed again when another program changes it or its companion files
 - **Sort many at once** in the grid: hold, drag to select, or select all, then swipe or use the buttons
 - **Opens where you left off**: each card remembers its view and its place, and shows that photo
 - **Newest first**, or oldest first, by name or folder by folder, remembered for each card
-- **Marks on the grid pictures**: a star for favourites, the number for other ratings, a label for prefixed photos
+- **Marks on the grid pictures**: a star for favourites, the number for other ratings, a label for prefixed photos,
+  a pencil for kept photos that were changed elsewhere
 - **Find duplicates**: exact copies only, side by side, with a suggested copy to keep
 - **Safe by design**: nothing is overwritten, one copy of every duplicate always stays, trashed photos wait 30 days, and
   Undo covers the last 100 steps
