@@ -40,3 +40,4 @@ Rows up to 2.5 were written together when this repository was set up.
 | 2026-12-29 | 2.9.0 | `.editorconfig`, `docs/DEVELOPMENT.md` | Code layout and import order from the maintainer's IDEA settings, saved in the project; no change in the app | Generated | ☐ |
 | 2026-12-29 | 2.9.0 | `src/*`, `test/*`, `build.sh`, `docs/DEVELOPMENT.md`, `.gitignore` | Long methods and classes split up after a Repowise report; actions and undo moved into `Changes` with new tests; no change meant in what the app does | Generated | ☐ |
 | 2026-12-29 | 2.10.0 | `Place.java`, `MainActivity.java`, `Cards.java`, `PlaceTest.java`, `build.sh`, `docs/*`, `README.md`, `version.txt` | Grid: select all, remembered scroll position, Back returns to the grid | Generated | ☐ |
+| 2026-12-29 | 2.10.0 | `.github/workflows/ci.yml`, `docs/DEVELOPMENT.md` | Newer GitHub actions, and one summary comment on each pull request; no change in the app | Generated | ☐ |

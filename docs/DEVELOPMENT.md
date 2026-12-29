@@ -61,6 +61,9 @@ sudo apt install python3-gi python3-gi-cairo gir1.2-rsvg-2.0   # only needed for
 
 It writes light mockups to `docs/screens/`, dark ones to `dark/`, wireframes to `wireframes/` and PNG copies to `png/`. Icons come from `res/drawable`, and the colours match `Ui.java`. Real screenshots are in `docs/screenshots/`; they use made-up pictures only.
 
+## Checks on GitHub
+`.github/workflows/ci.yml` runs the tests on every pull request and keeps one comment there up to date with the result, the version and whether merging drafts a release. Pull requests from forks get no comment, because GitHub does not let them write; the result is still in the checks.
+
 ## Releasing
 The version is in `version.txt` as `major.minor.patch`:
 
