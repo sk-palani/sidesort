@@ -68,20 +68,13 @@ public final class Sorter {
   private static void addPhotos(File dir, List<File> skip, int depth, List<File> out) {
     File[] all = depth < 0 || skip.contains(dir) ? null : dir.listFiles();
     if (all == null) return;
-    List<File>            here = new ArrayList<>(), subs = new ArrayList<>();
-    final Map<File, Long> time = new HashMap<>();
+    List<File> here = new ArrayList<>(), subs = new ArrayList<>();
     for (File file : all) {
       if (file.getName().startsWith(".")) continue;
       if (file.isDirectory()) subs.add(file);
-      else if (isPhoto(file)) {
-        here.add(file);
-        time.put(file, file.lastModified());
-      }
+      else if (isPhoto(file)) here.add(file);
     }
-    Collections.sort(here, (first, second) -> {
-      int result = Long.compare(time.get(first), time.get(second));
-      return result != 0 ? result : first.getName().compareTo(second.getName());
-    });
+    sort(here, OLDEST);
     Collections.sort(subs);
     out.addAll(here);
     for (File folder : subs) addPhotos(folder, skip, depth - 1, out);
@@ -100,22 +93,6 @@ public final class Sorter {
   public static File sameTree(File photo, File from, File to) {
     String parent = photo.getParent(), base = from.getPath();
     return parent.equals(base) ? to : new File(to, parent.substring(base.length() + 1));
-  }
-
-  /**
-   * Finds folders holding photos, leaving out hidden folders, app data and the two result folders.
-   */
-  static void findFolders(File dir, List<File> skip, int depth, Map<File, Integer> out) {
-    if (depth < 0 || skip.contains(dir)) return;
-    File[] all = dir.listFiles();
-    if (all == null) return;
-    int count = 0;
-    for (File file : all) {
-      if (file.getName().startsWith(".")) continue;
-      if (file.isDirectory()) findFolders(file, skip, depth - 1, out);
-      else if (isPhoto(file)) count++;
-    }
-    if (count > 0) out.put(dir, count);
   }
 
   public static String stem(String name) {
@@ -142,17 +119,12 @@ public final class Sorter {
     String free = newStem;
     for (int number = 1; back && number == 1 ? exists(to, free, old, names) : taken(to, free, old, names); number++)
          free = newStem + " (" + number + ")";
-
     List<File[]> done = new ArrayList<>();
     for (String name : names) {
       File source = new File(from.dir, name), target = new File(to.dir, free + name.substring(old.length()));
       long size   = source.length();
       if (!source.renameTo(target) || !target.isFile() || target.length() != size) {
-        for (File[] pair : done)
-          if (!pair[0].exists() && pair[1].renameTo(pair[0])) {
-            to.remove(pair[1].getName());
-            from.add(pair[0].getName());
-          }
+        takeBack(done, from, to);
         throw new IOException("Could not move " + name);
       }
       done.add(new File[]{source, target});
@@ -160,6 +132,14 @@ public final class Sorter {
       to.add(target.getName());
     }
     return done;
+  }
+
+  private static void takeBack(List<File[]> done, Dir from, Dir to) {
+    for (File[] pair : done)
+      if (!pair[0].exists() && pair[1].renameTo(pair[0])) {
+        to.remove(pair[1].getName());
+        from.add(pair[0].getName());
+      }
   }
 
   /**

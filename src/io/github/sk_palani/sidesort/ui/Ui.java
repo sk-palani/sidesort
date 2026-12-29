@@ -33,13 +33,13 @@ final class Ui {
   Ui(Context context) {
     this.context = context;
     dark         = (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
-    bg           = color(dark ? "neutral1_900" : "neutral1_10", dark ? 0xFF1A1714 : 0xFFFBF4EA);
-    card         = color(dark ? "neutral1_800" : "neutral1_50", dark ? 0xFF28231E : 0xFFF2E8DA);
-    high         = color(dark ? "neutral2_700" : "neutral2_100", dark ? 0xFF3A332C : 0xFFE6D9C7);
-    text         = color(dark ? "neutral1_50" : "neutral1_900", dark ? 0xFFEDE3D6 : 0xFF211B14);
-    dim          = color(dark ? "neutral2_300" : "neutral2_600", dark ? 0xFFB8AB9B : 0xFF6B5F51);
-    accent       = color(dark ? "accent1_200" : "accent1_600", dark ? 0xFFF0BD80 : 0xFF8A5A1F);
-    onAccent     = color(dark ? "accent1_800" : "accent1_0", dark ? 0xFF432B0B : 0xFFFFFFFF);
+    bg       = color("neutral1_10", 0xFFFBF4EA, "neutral1_900", 0xFF1A1714);
+    card     = color("neutral1_50", 0xFFF2E8DA, "neutral1_800", 0xFF28231E);
+    high     = color("neutral2_100", 0xFFE6D9C7, "neutral2_700", 0xFF3A332C);
+    text     = color("neutral1_900", 0xFF211B14, "neutral1_50", 0xFFEDE3D6);
+    dim      = color("neutral2_600", 0xFF6B5F51, "neutral2_300", 0xFFB8AB9B);
+    accent   = color("accent1_600", 0xFF8A5A1F, "accent1_200", 0xFFF0BD80);
+    onAccent = color("accent1_0", 0xFFFFFFFF, "accent1_800", 0xFF432B0B);
     action       = dark ? new int[]{0xFF8FC2E8, 0xFF93D3A2, 0xFFE8C77E, 0xFFF2A79B} : new int[]{0xFF1F6391,
                                                                                                 0xFF2A6E3F,
                                                                                                 0xFF7A5900,
@@ -58,7 +58,12 @@ final class Ui {
     return new LinearLayout.LayoutParams(0, height, 1);
   }
 
-  private int color(String system, int fallback) {
+  /**
+   * A wallpaper colour for the light or the dark style, or our own colour where Android has none.
+   */
+  private int color(String light, int lightFallback, String night, int nightFallback) {
+    String system   = dark ? night : light;
+    int    fallback = dark ? nightFallback : lightFallback;
     if (Build.VERSION.SDK_INT < 31) return fallback;
     int id = context.getResources().getIdentifier("system_" + system, "color", "android");
     return id == 0 ? fallback : context.getColor(id);

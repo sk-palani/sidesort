@@ -10,6 +10,34 @@ import java.util.Random;
  * args: folder with pictures made by make_pictures.py.
  */
 public class RatingTest {
+  static final String     RDF   = "xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"", XMP = "xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"";
+  /**
+   * Each: a name, the text before, and what changes into what.
+   */
+  static final String[][] CASES = {
+      {"attribute",
+       "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF " + RDF + "><rdf:Description rdf:about=\"\" "
+           + XMP + " xmp:Rating=\"1\" xmp:Label=\"Rödé ★\"/></rdf:RDF></x:xmpmeta>",
+       "xmp:Rating=\"1\"",
+       "xmp:Rating=\"4\""},
+      {"element",
+       "<rdf:RDF " + RDF + "><rdf:Description " + XMP
+           + ">\r\n  <xmp:Rating>1</xmp:Rating><xmp:Label>x</xmp:Label></rdf:Description></rdf:RDF>",
+       "<xmp:Rating>1<",
+       "<xmp:Rating>4<"},
+      {"old prefix",
+       "<rdf:RDF " + RDF + "><rdf:Description xmlns:xap='http://ns.adobe.com/xap/1.0/' xap:Rating='-1'/></rdf:RDF>",
+       "xap:Rating='-1'",
+       "xap:Rating='4'"},
+      {"no rating yet",
+       "<rdf:RDF " + RDF + "><rdf:Description rdf:about=\"a>b\" " + XMP + " xmp:Label=\"L\"/></rdf:RDF>",
+       "<rdf:Description",
+       "<rdf:Description xmp:Rating=\"4\""},
+      {"no namespace yet",
+       "<rdf:RDF " + RDF + "><rdf:Description rdf:about=\"\"><a xmlns=\"k\"/></rdf:Description></rdf:RDF>",
+       "<rdf:Description",
+       "<rdf:Description " + XMP + " xmp:Rating=\"4\""}};
+
   static void ok(boolean passed, String what) {
     if (!passed) throw new AssertionError(what);
     System.out.println("ok  " + what);
@@ -41,8 +69,7 @@ public class RatingTest {
     Rating.undo(new Sorter.Dir(photo.getParentFile()), photo, note);
   }
 
-  public static void main(String[] args) throws Exception {
-    File dir = new File(args[0]);
+  static void jpegs(File dir) throws Exception {
     for (String name : new String[]{"plain.jpg",
                                  "exif.jpg",
                                  "xmp.jpg",
@@ -66,6 +93,9 @@ public class RatingTest {
       ok(read(photo) == was, name + ": undo");
       ok(rate(photo, was) == null, name + ": same rating changes nothing");
     }
+  }
+
+  static void png(File dir) throws Exception {
     File   png      = new File(dir, "p.png");
     byte[] pngBytes = get(png);
     String pngNote  = rate(png, 4);
@@ -76,35 +106,12 @@ public class RatingTest {
     put(dir, "p.xmp", text(new File(dir, "p.xmp")).replace("<rdf:Description", "<rdf:Description xmlns:q=\"q\" q:me=\"1\""));
     undo(png, pngNote);
     ok(text(new File(dir, "p.xmp")).contains("q:me") && read(png) == 0, "png: undo keeps an .xmp someone else edited");
+  }
 
-    String rdfNamespace = "xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\"",
-        xmpNamespace = "xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"";
-    File   jpeg         = new File(dir, "plain.jpg");
-    byte[] jpegBytes    = get(jpeg);
-    String[][] cases = {
-        {"attribute",
-         "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\"><rdf:RDF " + rdfNamespace + "><rdf:Description rdf:about=\"\" "
-             + xmpNamespace + " xmp:Rating=\"1\" xmp:Label=\"Rödé ★\"/></rdf:RDF></x:xmpmeta>",
-         "xmp:Rating=\"1\"",
-         "xmp:Rating=\"4\""},
-        {"element",
-         "<rdf:RDF " + rdfNamespace + "><rdf:Description " + xmpNamespace
-             + ">\r\n  <xmp:Rating>1</xmp:Rating><xmp:Label>x</xmp:Label></rdf:Description></rdf:RDF>",
-         "<xmp:Rating>1<",
-         "<xmp:Rating>4<"},
-        {"old prefix",
-         "<rdf:RDF " + rdfNamespace + "><rdf:Description xmlns:xap='http://ns.adobe.com/xap/1.0/' xap:Rating='-1'/></rdf:RDF>",
-         "xap:Rating='-1'",
-         "xap:Rating='4'"},
-        {"no rating yet",
-         "<rdf:RDF " + rdfNamespace + "><rdf:Description rdf:about=\"a>b\" " + xmpNamespace + " xmp:Label=\"L\"/></rdf:RDF>",
-         "<rdf:Description",
-         "<rdf:Description xmp:Rating=\"4\""},
-        {"no namespace yet",
-         "<rdf:RDF " + rdfNamespace + "><rdf:Description rdf:about=\"\"><a xmlns=\"k\"/></rdf:Description></rdf:RDF>",
-         "<rdf:Description",
-         "<rdf:Description " + xmpNamespace + " xmp:Rating=\"4\""}};
-    for (String[] testCase : cases)
+  static void sidecars(File dir) throws Exception {
+    File   jpeg      = new File(dir, "plain.jpg");
+    byte[] jpegBytes = get(jpeg);
+    for (String[] testCase : CASES)
       for (String name : new String[]{"plain.xmp", "plain.jpg.xmp"}) {
         File sidecar = put(dir, name, testCase[1]);
         rate(jpeg, 4);
@@ -112,7 +119,12 @@ public class RatingTest {
             name + " " + testCase[0] + ": only the rating changed");
         sidecar.delete();
       }
-    for (String bad : new String[]{"", "hello", "<a><b></a>", "<!DOCTYPE a [<!ENTITY b \"c\">]>" + cases[0][1]}) {
+  }
+
+  static void damaged(File dir) throws Exception {
+    File   jpeg      = new File(dir, "plain.jpg");
+    byte[] jpegBytes = get(jpeg);
+    for (String bad : new String[]{"", "hello", "<a><b></a>", "<!DOCTYPE a [<!ENTITY b \"c\">]>" + CASES[0][1]}) {
       File sidecar = put(dir, "plain.xmp", bad);
       try {
         rate(jpeg, 4);
@@ -129,6 +141,9 @@ public class RatingTest {
     ok(Arrays.equals(cutBytes, get(cut)) && read(cut) == 3, "damaged jpeg untouched, rating beside it");
     String[] left = dir.list((folder, name) -> name.endsWith(".tmp"));
     ok(left.length == 0, "no temporary files left");
+  }
+
+  static void randomDamage(File dir) throws Exception {
     Random random = new Random(1);
     int    tried  = 0;
     for (int index = 0; index < 400; index++) {
@@ -147,5 +162,14 @@ public class RatingTest {
       tried++;
     }
     ok(tried == 400, "400 randomly damaged headers: rating kept, picture data untouched");
+  }
+
+  public static void main(String[] args) throws Exception {
+    File dir = new File(args[0]);
+    jpegs(dir);
+    png(dir);
+    sidecars(dir);
+    damaged(dir);
+    randomDamage(dir);
   }
 }
