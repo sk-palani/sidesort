@@ -12,7 +12,6 @@ import java.util.function.Predicate;
 import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
@@ -34,16 +33,19 @@ import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.widget.*;
 import io.github.sk_palani.sidesort.R;
+import io.github.sk_palani.sidesort.files.Changes;
 import io.github.sk_palani.sidesort.files.Duplicates;
+import io.github.sk_palani.sidesort.files.Place;
 import io.github.sk_palani.sidesort.files.Rating;
 import io.github.sk_palani.sidesort.files.Sorter;
-import org.json.JSONArray;
-import org.json.JSONException;
 
 @SuppressWarnings("deprecation") // Plain file access is what lets photos move without a prompt each time.
 public final class MainActivity extends Activity {
+  private static final int AS_LEFT = -1; // "pos" of a card that is being opened
+  private static final int NEXT_KEPT = 12; // how many photos to note, in case the first ones are gone next time
   private static final int LEFT = PhotoView.LEFT, RIGHT = PhotoView.RIGHT, KEEP = PhotoView.UP, TRASH = PhotoView.DOWN, PREFIX = 4;
   private static final int HOME = 0, SINGLE = 1, GRID = 2, BIN = 3, COPIES = 4;
   private static final int[]                    ICONS           = {R.drawable.ic_left,
@@ -70,15 +72,14 @@ public final class MainActivity extends Activity {
       return bitmap.getByteCount();
     }
   };
-  private final        List<String[]>           undo            = new ArrayList<>(); // each: {kind, was, now, kind, was, now, ...}
   private final        Map<File, Integer>       ratings         = new ConcurrentHashMap<>();
   private final        Map<File, Integer>       beforeFavourite = new HashMap<>();
   private final        Map<File, Sorter.Dir>    names           = new HashMap<>(); // folder contents for display; guarded by itself
   private final        View[]                   actions         = new View[4];
   private final        TextView[]               actionText      = new TextView[4];
   private final        ImageView[]              stars           = new ImageView[5];
-  private              SharedPreferences        prefs, kept;
-  private Ui  ui;
+  private Ui    ui;
+  private Cards cards;
   private int screen = HOME, pos;
   private volatile int               request;
   private          File              folder;
@@ -90,6 +91,8 @@ public final class MainActivity extends Activity {
   private Drawable  nextImage;
   private PhotoView photo;
   private PhotoGrid grid;
+  private boolean   fromGrid; // the photo was opened from the grid, so Back returns there
+  private View      selectAll;
   private TextView  title, subtitle;
   private View                        done;
   private FrameLayout                 hint;
@@ -115,17 +118,6 @@ public final class MainActivity extends Activity {
     }
   }
 
-  private static String problem(int failed, String error) {
-    return failed == 0 ? null : failed == 1 ? error : failed + " photos were not changed: " + error;
-  }
-
-  /**
-   * Recognises a kept photo by name and date, so a new photo that reuses a name is still shown.
-   */
-  private static String mark(File photo) {
-    return photo.getName() + "/" + photo.lastModified();
-  }
-
   private static void enable(View view, boolean on) {
     view.setEnabled(on);
     view.setAlpha(on ? 1 : .4f);
@@ -133,23 +125,8 @@ public final class MainActivity extends Activity {
 
   // ---- Home ----
 
-  @Override
-  protected void onCreate(Bundle state) {
-    super.onCreate(state);
-    ui = new Ui(this);
-    getWindow().getDecorView().setBackgroundColor(ui.bg);
-    getWindow().setStatusBarColor(ui.bg);
-    getWindow().setNavigationBarColor(ui.bg);
-    if (!ui.dark) getWindow().getDecorView().setSystemUiVisibility(
-        View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
-    prefs = getSharedPreferences("prefs", MODE_PRIVATE);
-    kept  = getSharedPreferences("kept", MODE_PRIVATE);
-    loadUndo();
-    if (state != null && state.getString("folder") != null) {
-      folder = new File(state.getString("folder"));
-      screen = state.getInt("screen");
-      pos    = state.getInt("pos");
-    }
+  private static String nameOrNotSet(File target) {
+    return target == null ? "not set" : target.getName();
   }
 
   @Override
@@ -159,6 +136,7 @@ public final class MainActivity extends Activity {
       state.putString("folder", folder.getPath());
       state.putInt("screen", screen);
       state.putInt("pos", pos);
+      state.putBoolean("fromGrid", fromGrid);
     }
   }
 
@@ -175,7 +153,13 @@ public final class MainActivity extends Activity {
     else if (folder == null) showHome();
     else if (screen == COPIES) {
       if (copies == null) showCopies();
-    } else reload(pos < photos.size() ? photos.get(pos) : null); // files may have changed while away
+    } else reload(here()); // files may have changed while away
+  }
+
+  @Override
+  protected void onPause() {
+    rememberPlace();
+    super.onPause();
   }
 
   @Override
@@ -192,17 +176,19 @@ public final class MainActivity extends Activity {
     if (grid != null && !grid.selected.isEmpty()) {
       grid.selected.clear();
       selectionChanged();
-    } else if (screen != HOME) showHome();
+    } else if (screen == SINGLE && fromGrid) showGrid();
+    else if (screen != HOME) showHome();
     else super.onBackPressed();
   }
 
   private void leave(int next) {
+    rememberPlace();
     request++;
     screen = next;
     photo  = null;
     grid   = null;
     title  = subtitle = null;
-    done   = undoButton = prefixButton = restoreButton = null;
+    done   = undoButton = prefixButton = restoreButton = selectAll = null;
     hint   = null;
     copies = null;
     Arrays.fill(actions, null);
@@ -218,11 +204,35 @@ public final class MainActivity extends Activity {
     setContentView(layout);
   }
 
+  private static String status(List<File> all, int fresh) {
+    if (all == null) return "Folder not found";
+    if (all.isEmpty()) return "No photos";
+    return fresh == 0 ? "All done" : fresh + " new";
+  }
+
+  @Override
+  protected void onCreate(Bundle state) {
+    super.onCreate(state);
+    ui = new Ui(this);
+    getWindow().getDecorView().setBackgroundColor(ui.bg);
+    getWindow().setStatusBarColor(ui.bg);
+    getWindow().setNavigationBarColor(ui.bg);
+    if (!ui.dark) getWindow().getDecorView().setSystemUiVisibility(
+        View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+    cards = new Cards(this);
+    if (state != null && state.getString("folder") != null) {
+      folder   = new File(state.getString("folder"));
+      screen   = state.getInt("screen");
+      pos      = state.getInt("pos");
+      fromGrid = state.getBoolean("fromGrid");
+    }
+  }
+
   private void showHome() {
     leave(HOME);
     folder = null;
     final int        thisRequest = request;
-    final List<File> mine        = folders();
+    final List<File> mine = cards.folders();
     LinearLayout     layout      = ui.column();
     LinearLayout     top         = ui.row();
     top.setPadding(ui.dp(20), ui.dp(12), ui.dp(8), ui.dp(8));
@@ -272,68 +282,69 @@ public final class MainActivity extends Activity {
     TextView     count = ui.text(" ", 15, ui.accent, false);
     LinearLayout state = ui.row();
     state.addView(ui.one(count));
-    boolean deep = subfolders(cardFolder);
+    boolean deep = cards.subfolders(cardFolder);
     state.addView(ui.chip(deep ? R.drawable.ic_tree : R.drawable.ic_folder, deep ? "Subfolders" : "No subfolders", deep),
         ui.gap(-2, -2, 12, 2, 0, 2));
     lines.addView(state);
-    File left = target(LEFT, cardFolder), right = target(RIGHT, cardFolder);
+    File left = cards.target(LEFT, cardFolder), right = cards.target(RIGHT, cardFolder);
     lines.addView(ui.one(ui.text(left == null && right == null ? label(cardFolder)
-        : "←  " + (left == null ? "not set" : left.getName())
-        + "     " + (right == null ? "not set" : right.getName()) + "  →", 14, ui.dim, false)));
+        : "←  " + nameOrNotSet(left) + "     " + nameOrNotSet(right) + "  →", 14, ui.dim, false)));
     cardView.addView(lines, Ui.share(-2));
     cardView.addView(ui.iconButton(R.drawable.ic_more, "Options for " + cardFolder.getName(), view -> folderOptions(cardFolder)));
     work.execute(() -> {
-      if (thisRequest != request) return;
-      List<File> all   = cardFolder.isDirectory() ? Sorter.photosIn(cardFolder, skipped(cardFolder), subfolders(cardFolder)) : null;
-      int        fresh = 0;
-      File       first = null;
-      if (all != null) for (File photo : all)
-        if (!marks(photo.getParentFile()).contains(mark(photo))) {
-          fresh++;
-          if (first == null) first = photo;
-        }
-      final String status = all == null ? "Folder not found" : fresh == 0 ? all.isEmpty() ? "No photos" : "All done" : fresh + " new";
-      final File   show   = first != null ? first : all == null || all.isEmpty() ? null : all.get(0);
-      runOnUiThread(() -> {
-        if (thisRequest != request) return;
-        count.setText(status);
-        if (show != null) thumbnail(show, pic, () -> {
-          pic.setPadding(0, 0, 0, 0);
-          pic.setImageTintList(null);
-          pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        });
-      });
+      if (thisRequest == request) fillCard(cardFolder, thisRequest, count, pic);
     });
     return cardView;
   }
 
+  /**
+   * Counts the new photos of a card and shows the one it will open at. Runs on the work thread.
+   */
+  private void fillCard(File cardFolder, int thisRequest, TextView count, ImageView pic) {
+    List<File> all   = cardFolder.isDirectory() ? Sorter.photosIn(cardFolder, skipped(cardFolder), cards.subfolders(cardFolder)) : null;
+    List<File> fresh = new ArrayList<>();
+    if (all != null)
+      for (File file : all) if (!cards.get(file.getParentFile()).contains(Changes.mark(file))) fresh.add(file);
+    final String     status = status(all, fresh.size());
+    final List<File> shown  = fresh.isEmpty() || cards.showAll() ? all : fresh;
+    if (shown != null) Sorter.sort(shown, cards.order(cardFolder));
+    final int current = shown == null ? 0 : find(cards.place(cardFolder, cards.inGrid(cardFolder)), shown);
+    runOnUiThread(() -> {
+      if (thisRequest != request) return;
+      count.setText(status);
+      if (shown != null && !shown.isEmpty()) thumbnail(shown.get(current), pic, () -> {
+        pic.setPadding(0, 0, 0, 0);
+        pic.setImageTintList(null);
+        pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
+      });
+    });
+  }
+
   private void addFolder() {
     browse("Add a folder to sort", root, dir -> !dir.equals(root), dir -> {
-      List<File> list = folders();
-      if (!list.contains(dir)) list.add(0, dir);
-      saveFolders(list);
+      cards.add(dir);
       showHome();
     });
   }
 
   private void folderOptions(File cardFolder) {
-    File    left   = target(LEFT, cardFolder), right = target(RIGHT, cardFolder);
-    String  prefix = prefix(cardFolder);
-    boolean tap    = prefixTap(cardFolder);
+    File    left   = cards.target(LEFT, cardFolder), right = cards.target(RIGHT, cardFolder);
+    String  prefix = cards.prefix(cardFolder);
+    boolean tap    = cards.prefixTap(cardFolder);
     ui.new Sheet(this, cardFolder.getName(), label(cardFolder))
         .setting(R.drawable.ic_left, "Swipe left goes to", left == null ? null : label(left),
             () -> pickFolder(LEFT, cardFolder, this::showHome))
         .setting(R.drawable.ic_right, "Swipe right goes to", right == null ? null : label(right),
             () -> pickFolder(RIGHT, cardFolder, this::showHome))
-        .toggle(R.drawable.ic_tree, "Subfolders", "Included", "Not included", subfolders(cardFolder), on -> {
-          prefs.edit().putBoolean("subfolders:" + cardFolder.getPath(), on).apply();
+        .toggle(R.drawable.ic_tree, "Subfolders", "Included", "Not included", cards.subfolders(cardFolder), on -> {
+          cards.setSubfolders(cardFolder, on);
           showHome();
         })
         .setting(R.drawable.ic_label, "Prefix for this folder", prefix, () -> askPrefix(cardFolder, () -> folderOptions(cardFolder)))
         .setting(tap ? R.drawable.ic_label : R.drawable.ic_star, "Double-tap in this folder",
             tap ? "Adds or removes the prefix. Tap to change to favourite"
                 : "Favourite (5 stars). Tap to change to prefix", () -> {
-              prefs.edit().putBoolean("prefixTap:" + cardFolder.getPath(), !tap).apply();
+              cards.setPrefixTap(cardFolder, !tap);
               folderOptions(cardFolder);
             })
         .divider()
@@ -342,43 +353,12 @@ public final class MainActivity extends Activity {
           showCopies();
         })
         .action(R.drawable.ic_close, "Remove from this list", "The photos stay where they are", () -> {
-          List<File> list = folders();
-          list.remove(cardFolder);
-          saveFolders(list);
+          cards.remove(cardFolder);
           showHome();
         }).show();
   }
 
-  /**
-   * The prefix belongs to one card, so each folder can have its own. Null if not set.
-   */
-  private String prefix(File of) {
-    return prefs.getString("prefix:" + of.getPath(), null);
-  }
-
   // ---- Loading a folder ----
-
-  /**
-   * Whether a card also covers the folders inside it.
-   */
-  private boolean subfolders(File of) {
-    return prefs.getBoolean("subfolders:" + of.getPath(), true);
-  }
-
-  /**
-   * Double-tap is favourite everywhere, except on cards where it was changed to the prefix.
-   */
-  private boolean prefixTap(File of) {
-    return prefs.getBoolean("prefixTap:" + of.getPath(), false);
-  }
-
-  /**
-   * The order of the grid, and of the photos one by one.
-   */
-  private int order(File of) {
-    int order = prefs.getInt("order:" + of.getPath(), Sorter.NEWEST);
-    return order >= 0 && order < ORDERS.length ? order : Sorter.NEWEST;
-  }
 
   private void chooseOrder() {
     if (busy) return;
@@ -387,14 +367,15 @@ public final class MainActivity extends Activity {
     for (int index = 0; index < ORDERS.length; index++) {
       final int order = index;
       Runnable pick = () -> {
-        if (busy || order == order(cardFolder)) return;
-        prefs.edit().putInt("order:" + cardFolder.getPath(), order).apply();
+        if (busy || order == cards.order(cardFolder)) return;
+        cards.setOrder(cardFolder, order);
         pos  = 0;
         grid = null; // so the new order starts at the top
+        cards.forgetPlaces(cardFolder);
         reload(null);
       };
       String under = order == Sorter.FOLDER ? "Oldest first in each" : null;
-      if (order == order(cardFolder)) sheet.item(R.drawable.ic_check, ORDERS[order], under, pick);
+      if (order == cards.order(cardFolder)) sheet.item(R.drawable.ic_check, ORDERS[order], under, pick);
       else sheet.action(0, ORDERS[order], under, pick);
     }
     sheet.show();
@@ -406,17 +387,21 @@ public final class MainActivity extends Activity {
   private List<File> skipped(File dir) {
     List<File> out = new ArrayList<>(Arrays.asList(trashDir, android));
     for (int side : new int[]{LEFT, RIGHT}) {
-      File target = target(side, dir);
+      File target = cards.target(side, dir);
       if (target != null && Sorter.inside(target, dir)) out.add(target);
     }
     return out;
   }
 
+  /**
+   * Opens a card the way it was left: the same view, at the same place.
+   */
   private void openFolder(File chosen) {
-    folder = chosen;
-    photos = new ArrayList<>();
-    pos    = 0;
-    screen = SINGLE;
+    folder   = chosen;
+    photos   = new ArrayList<>();
+    pos      = AS_LEFT;
+    screen   = cards.inGrid(chosen) ? GRID : SINGLE;
+    fromGrid = false;
     reload(null);
   }
 
@@ -428,30 +413,30 @@ public final class MainActivity extends Activity {
   private void reload(File focus) {
     final int     thisRequest = ++request;
     final File    cardFolder  = folder;
-    final boolean all         = showAll();
-    final int     order       = order(cardFolder);
+    final boolean all   = cards.showAll();
+    final int     order = cards.order(cardFolder);
     work.execute(() -> {
       forgetNames();
       List<File>             show  = new ArrayList<>();
       Set<File>              old   = new HashSet<>();
       Map<File, String>      with  = new HashMap<>();
       Map<File, Set<String>> live  = new HashMap<>(); // handled marks are stored with the folder each photo is in
-      List<File>             found = Sorter.photosIn(cardFolder, skipped(cardFolder), subfolders(cardFolder));
+      List<File> found = Sorter.photosIn(cardFolder, skipped(cardFolder), cards.subfolders(cardFolder));
       Sorter.sort(found, order);
       for (File file : found) {
         File dir = file.getParentFile();
         with.put(file, names(dir).extras(file));
-        Set<String> marks   = marks(dir), seen = live.computeIfAbsent(dir, key -> new HashSet<>());
-        boolean     wasKept = !marks.isEmpty() && marks.contains(mark(file));
+        Set<String> marks   = cards.get(dir), seen = live.computeIfAbsent(dir, key -> new HashSet<>());
+        boolean     wasKept = !marks.isEmpty() && marks.contains(Changes.mark(file));
         if (wasKept) {
-          seen.add(mark(file));
+          seen.add(Changes.mark(file));
           old.add(file);
         }
         if (all || !wasKept) show.add(file);
       }
       for (Map.Entry<File, Set<String>> entry : live.entrySet()) // forget handled photos that are gone
-        if (entry.getValue().size() < marks(entry.getKey()).size())
-          kept.edit().putStringSet(entry.getKey().getPath(), entry.getValue()).apply();
+        if (entry.getValue().size() < cards.get(entry.getKey()).size())
+          cards.put(entry.getKey(), entry.getValue());
       runOnUiThread(() -> {
         if (thisRequest != request || !cardFolder.equals(folder)) return;
         photos  = show;
@@ -459,15 +444,13 @@ public final class MainActivity extends Activity {
         handled = old;
         ratings.clear();
         int index = focus == null ? -1 : photos.indexOf(focus);
-        pos = index >= 0 ? index : Math.min(pos, Math.max(0, photos.size() - 1));
+        if (index >= 0) pos = index;
+        else if (pos == AS_LEFT) pos = find(cards.place(folder, false), photos);
+        else pos = Math.min(pos, Math.max(0, photos.size() - 1));
         if (screen == GRID) showGrid();
         else showSingle();
       });
     });
-  }
-
-  private boolean showAll() {
-    return prefs.getBoolean("showKept", false);
   }
 
   /**
@@ -485,27 +468,53 @@ public final class MainActivity extends Activity {
     }
   }
 
-  private LinearLayout chrome(FrameLayout stage, int otherIcon, String otherName, Runnable other) {
-    LinearLayout layout = ui.column();
-    LinearLayout top    = ui.row();
+  /**
+   * The bar with Back, a title and a line below it.
+   */
+  private LinearLayout topBar(String heading, String below, int size) {
+    LinearLayout top = ui.row();
     top.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
     top.addView(ui.iconButton(R.drawable.ic_left, "Back", view -> onBackPressed()));
     LinearLayout titles = ui.column();
     titles.setPadding(ui.dp(4), 0, ui.dp(4), 0);
-    titles.addView(title = ui.one(ui.text("", 17, ui.text, true)));
-    titles.addView(subtitle = ui.one(ui.text("", 14, ui.dim, false)));
+    titles.addView(title = ui.one(ui.text(heading, size, ui.text, true)));
+    titles.addView(subtitle = ui.one(ui.text(below, 14, ui.dim, false)));
     top.addView(titles, Ui.share(-2));
-    CheckBox all = ui.check("Show all", showAll());
+    return top;
+  }
+
+  /**
+   * What the single photo and the grid share: the bar on top, the hint over the photos, the stars and the big buttons.
+   */
+  private LinearLayout chrome(FrameLayout stage, int otherIcon, String otherName, Runnable other) {
+    LinearLayout layout = ui.column();
+    LinearLayout top    = topBar("", "", 17);
+    CheckBox     all    = ui.check("Show all", cards.showAll());
     all.setOnCheckedChangeListener((view, on) -> {
-      prefs.edit().putBoolean("showKept", on).apply();
-      if (!busy) reload(pos < photos.size() ? photos.get(pos) : null);
+      cards.setShowAll(on);
+      if (!busy) reload(here());
     });
     top.addView(all);
     top.addView(ui.iconButton(otherIcon, otherName, view -> {
       if (!busy) other.run();
     }));
     layout.addView(top);
+    addHint(stage);
+    ui.round(stage, 20);
+    layout.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
+    layout.addView(tools());
+    LinearLayout big = ui.row();
+    big.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(12));
+    for (int action : new int[]{LEFT, KEEP, TRASH, RIGHT}) {
+      LinearLayout.LayoutParams params = Ui.share(ui.dp(68));
+      params.setMargins(ui.dp(4), 0, ui.dp(4), 0);
+      big.addView(bigButton(action), params);
+    }
+    layout.addView(big);
+    return layout;
+  }
 
+  private void addHint(FrameLayout stage) {
     hint = new FrameLayout(this);
     hint.setVisibility(View.GONE);
     LinearLayout hintBox = ui.column();
@@ -519,9 +528,12 @@ public final class MainActivity extends Activity {
     hint.addView(hintBox, new FrameLayout.LayoutParams(-1, -2, Gravity.CENTER));
     stage.addView(hint, new FrameLayout.LayoutParams(-1, -1));
     hintFor = PhotoView.NONE;
-    ui.round(stage, 20);
-    layout.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
+  }
 
+  /**
+   * The row with Undo, the stars and the prefix.
+   */
+  private LinearLayout tools() {
     LinearLayout tools = ui.row();
     tools.setGravity(Gravity.CENTER);
     tools.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), 0);
@@ -542,35 +554,30 @@ public final class MainActivity extends Activity {
       });
       return true;
     });
-    layout.addView(tools);
+    return tools;
+  }
 
-    LinearLayout big = ui.row();
-    big.setPadding(ui.dp(8), ui.dp(4), ui.dp(8), ui.dp(12));
-    for (int action : new int[]{LEFT, KEEP, TRASH, RIGHT}) {
-      LinearLayout button = ui.column();
-      button.setGravity(Gravity.CENTER);
-      button.setPadding(ui.dp(4), 0, ui.dp(4), 0);
-      button.setBackground(ui.touch(Ui.alpha(ui.action[action], .16f), 20));
-      button.addView(ui.icon(ICONS[action], ui.action[action], null), new LinearLayout.LayoutParams(ui.dp(26), ui.dp(26)));
-      button.addView(actionText[action] = ui.one(ui.text("", 14, ui.text, false)));
-      actionText[action].setGravity(Gravity.CENTER);
-      button.setOnClickListener(view -> {
-        if (busy) return;
-        if ((action == LEFT || action == RIGHT) && target(action) == null && current().isEmpty())
-          pickFolder(action, folder, () -> reload(null));
-        else act(action, current());
-      });
-      if (action == LEFT || action == RIGHT) button.setOnLongClickListener(view -> {
-        if (!busy) pickFolder(action, folder, () -> reload(pos < photos.size() ? photos.get(pos) : null));
-        return true;
-      });
-      actions[action] = button;
-      LinearLayout.LayoutParams params = Ui.share(ui.dp(68));
-      params.setMargins(ui.dp(4), 0, ui.dp(4), 0);
-      big.addView(button, params);
-    }
-    layout.addView(big);
-    return layout;
+  private View bigButton(int action) {
+    final boolean side   = action == LEFT || action == RIGHT;
+    LinearLayout  button = ui.column();
+    button.setGravity(Gravity.CENTER);
+    button.setPadding(ui.dp(4), 0, ui.dp(4), 0);
+    button.setBackground(ui.touch(Ui.alpha(ui.action[action], .16f), 20));
+    button.addView(ui.icon(ICONS[action], ui.action[action], null), new LinearLayout.LayoutParams(ui.dp(26), ui.dp(26)));
+    button.addView(actionText[action] = ui.one(ui.text("", 14, ui.text, false)));
+    actionText[action].setGravity(Gravity.CENTER);
+    button.setOnClickListener(view -> {
+      if (busy) return;
+      if (side && target(action) == null && current().isEmpty())
+        pickFolder(action, folder, () -> reload(null));
+      else act(action, current());
+    });
+    if (side) button.setOnLongClickListener(view -> {
+      if (!busy) pickFolder(action, folder, () -> reload(here()));
+      return true;
+    });
+    actions[action] = button;
+    return button;
   }
 
   private void showSingle() {
@@ -589,7 +596,7 @@ public final class MainActivity extends Activity {
 
       @Override
       public void onDoubleTap() {
-        if (prefixTap(folder)) act(PREFIX, current());
+        if (cards.prefixTap(folder)) act(PREFIX, current());
         else favourite();
       }
     });
@@ -604,7 +611,7 @@ public final class MainActivity extends Activity {
   }
 
   private void showGrid() {
-    int first = grid != null ? grid.getFirstVisiblePosition() : pos;
+    final int current = screen == SINGLE ? pos : 0;
     leave(GRID);
     FrameLayout stage = new FrameLayout(this);
     grid = makeGrid(photos, false);
@@ -615,14 +622,80 @@ public final class MainActivity extends Activity {
       message(empty);
       stage.addView(empty, new FrameLayout.LayoutParams(-1, -1));
     }
-    LinearLayout layout = chrome(stage, R.drawable.ic_image, "One by one", this::showSingle), bar = ui.row();
-    bar.addView(ui.pill(ORDERS[order(folder)], R.drawable.ic_sort, ui.card, ui.text, view -> chooseOrder()),
+    LinearLayout layout = chrome(stage, R.drawable.ic_image, "One by one", () -> openPhoto(pos)), bar = ui.row();
+    bar.addView(ui.pill(ORDERS[cards.order(folder)], R.drawable.ic_sort, ui.card, ui.text, view -> chooseOrder()),
+        new LinearLayout.LayoutParams(-2, ui.dp(40)));
+    bar.addView(new View(this), Ui.share(1));
+    bar.addView(selectAll = ui.pill("Select all", R.drawable.ic_check, ui.card, ui.text, view -> selectAll()),
         new LinearLayout.LayoutParams(-2, ui.dp(40)));
     bar.setPadding(ui.dp(12), 0, ui.dp(12), ui.dp(8));
     layout.addView(bar, 1);
     setContentView(layout);
-    grid.setSelection(first);
+    scrollBack(grid, current);
     selectionChanged();
+  }
+
+  private void openPhoto(int index) {
+    pos = index;
+    showSingle();
+    fromGrid = true;
+  }
+
+  /**
+   * Selects every photo in the grid, or none if they all were.
+   */
+  private void selectAll() {
+    if (busy) return;
+    boolean all = grid.selected.containsAll(photos);
+    grid.selected.clear();
+    if (!all) grid.selected.addAll(photos);
+    selectionChanged();
+  }
+
+  /**
+   * The photo shown one by one, or null if there is none.
+   */
+  private File here() {
+    return pos >= 0 && pos < photos.size() ? photos.get(pos) : null;
+  }
+
+  private static int find(Place place, List<File> list) {
+    return place == null ? 0 : place.find(list);
+  }
+
+  /**
+   * Notes the view and the place in it, for the next time this card is opened.
+   */
+  private void rememberPlace() {
+    if (screen == SINGLE && photo != null) {
+      cards.setInGrid(folder, false);
+      if (here() != null) cards.setPlace(folder, false,
+          new Place(new ArrayList<>(photos.subList(pos, Math.min(pos + NEXT_KEPT, photos.size()))), pos, photos.size(), 0));
+    }
+    if (screen != GRID || grid == null) return;
+    cards.setInGrid(folder, true);
+    if (grid.getChildCount() == 0) return;
+    int first = grid.getFirstVisiblePosition(), end = Math.min(grid.getLastVisiblePosition() + 1, grid.items.size());
+    if (first < end) cards.setPlace(folder, true, new Place(new ArrayList<>(grid.items.subList(first, end)),
+        first, grid.items.size(), -grid.getChildAt(0).getTop()));
+  }
+
+  /**
+   * Scrolls a new grid to where it was. The photo just looked at is always in view.
+   */
+  private void scrollBack(PhotoGrid shown, int current) {
+    final Place place = cards.place(folder, true);
+    shown.setSelection(place == null ? current : place.find(photos));
+    shown.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+      @Override
+      public boolean onPreDraw() { // once the rows are laid out, before they are seen
+        shown.getViewTreeObserver().removeOnPreDrawListener(this);
+        if (place != null) shown.scrollListBy(place.offset);
+        if (current > 0 && (current < shown.getFirstVisiblePosition() || current > shown.getLastVisiblePosition()))
+          shown.setSelection(current);
+        return true;
+      }
+    });
   }
 
   // ---- One photo ----
@@ -755,7 +828,7 @@ public final class MainActivity extends Activity {
     }
     File file = photos.get(pos);
     title.setText(name(file) + extra(file));
-    subtitle.setText(showAll() ? (pos + 1) + " of " + photos.size() + (handled.contains(file) ? "  ·  kept" : "  ·  new")
+    subtitle.setText(cards.showAll() ? (pos + 1) + " of " + photos.size() + (handled.contains(file) ? "  ·  kept" : "  ·  new")
         : photos.size() + " left in " + folder.getName());
   }
 
@@ -789,10 +862,7 @@ public final class MainActivity extends Activity {
 
       @Override
       public void onOpen(int index) {
-        if (!busy) {
-          pos = index;
-          showSingle();
-        }
+        if (!busy) openPhoto(index);
       }
     });
     newGrid.items      = items;
@@ -879,7 +949,9 @@ public final class MainActivity extends Activity {
     }
     title.setText(count > 0 ? count + " selected" : folder.getName());
     subtitle.setText(count > 0 ? "Swipe a selected photo, or use the buttons" : photos.isEmpty() ? label(folder)
-        : photos.size() + (showAll() ? " photos" : " left") + ". Hold one to select");
+        : photos.size() + (cards.showAll() ? " photos" : " left") + ". Hold one to select");
+    ((TextView) ((ViewGroup) selectAll).getChildAt(1)).setText(count > 0 && count == photos.size() ? "Select none" : "Select all");
+    enable(selectAll, !photos.isEmpty());
     refreshButtons();
   }
 
@@ -888,14 +960,7 @@ public final class MainActivity extends Activity {
     folder = null;
     final int    thisRequest = request;
     LinearLayout layout      = ui.column();
-    LinearLayout top         = ui.row();
-    top.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
-    top.addView(ui.iconButton(R.drawable.ic_left, "Back", view -> onBackPressed()));
-    LinearLayout titles = ui.column();
-    titles.setPadding(ui.dp(4), 0, ui.dp(4), 0);
-    titles.addView(title = ui.one(ui.text("", 20, ui.text, true)));
-    titles.addView(subtitle = ui.one(ui.text("", 14, ui.dim, false)));
-    top.addView(titles, Ui.share(-2));
+    LinearLayout top = topBar("", "", 20);
     layout.addView(top);
     grid = makeGrid(new ArrayList<>(), true);
     layout.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -969,16 +1034,9 @@ public final class MainActivity extends Activity {
     final int    thisRequest = request;
     final File   cardFolder  = folder;
     LinearLayout layout      = ui.column();
-    LinearLayout top         = ui.row();
-    top.setPadding(ui.dp(4), ui.dp(4), ui.dp(4), ui.dp(4));
-    top.addView(ui.iconButton(R.drawable.ic_left, "Back", view -> onBackPressed()));
-    LinearLayout titles = ui.column();
-    titles.setPadding(ui.dp(4), 0, ui.dp(4), 0);
-    titles.addView(title = ui.one(ui.text("Duplicates in " + cardFolder.getName(), 20, ui.text, true)));
-    titles.addView(subtitle = ui.one(ui.text("Looking for exact copies…", 14, ui.dim, false)));
-    top.addView(titles, Ui.share(-2));
+    LinearLayout top = topBar("Duplicates in " + cardFolder.getName(), "Looking for exact copies…", 20);
     top.addView(undoButton = ui.iconButton(R.drawable.ic_undo, "Undo", view -> undoLast()));
-    enable(undoButton, !undo.isEmpty());
+    enable(undoButton, cards.canUndo());
     layout.addView(top);
     FrameLayout stage = new FrameLayout(this);
     layout.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -986,10 +1044,10 @@ public final class MainActivity extends Activity {
     look.execute(() -> {
       List<File> sorted = new ArrayList<>();
       for (int side : new int[]{LEFT, RIGHT})
-        if (target(side, cardFolder) != null) sorted.add(target(side, cardFolder));
+        if (cards.target(side, cardFolder) != null) sorted.add(cards.target(side, cardFolder));
       int[] shown = {-1};
       List<List<Duplicates.Copy>> found = Duplicates.find(
-          Sorter.photosIn(cardFolder, Arrays.asList(trashDir, android), subfolders(cardFolder)),
+          Sorter.photosIn(cardFolder, Arrays.asList(trashDir, android), cards.subfolders(cardFolder)),
           sorted, () -> thisRequest != request, percent -> {
             if (percent == shown[0]) return;
             shown[0] = percent;
@@ -1126,33 +1184,15 @@ public final class MainActivity extends Activity {
     final List<List<Duplicates.Copy>> sets = copies;
     subtitle.setText("Checking once more and moving…");
     work.execute(() -> {
-      List<String> ops     = new ArrayList<>();
-      List<File[]> changed = new ArrayList<>();
-      String       error   = null;
-      int          failed  = 0;
-      for (List<Duplicates.Copy> set : sets)
-        for (Duplicates.Copy copy : set) {
-          if (copy.keep) continue;
-          List<Duplicates.Copy> one = new ArrayList<>(); // this copy and the kept ones
-          for (Duplicates.Copy other : set) if (other.keep || other == copy) one.add(other);
-          try {
-            for (List<File[]> moved : Duplicates.trash(one, trashDir, System.currentTimeMillis())) {
-              Collections.addAll(ops, "trash", moved.get(0)[0].getPath(), moved.get(0)[1].getPath());
-              changed.addAll(moved);
-            }
-          } catch (IOException | RuntimeException exception) {
-            failed++;
-            error = exception.getMessage();
-          }
-        }
+      Changes changes = Changes.trashCopies(sets, trashDir, System.currentTimeMillis());
       forgetNames();
-      tellGallery(changed);
-      final String problem = problem(failed, error);
+      tellGallery(changes.moved);
       runOnUiThread(() -> {
         busy = false;
-        remember(ops);
-        int count = ops.size() / 3;
-        toast(problem != null ? problem : count + (count == 1 ? " copy" : " copies") + " moved to trash. Undo puts them back.");
+        cards.remember(changes.steps);
+        int count = changes.steps.size() / 3;
+        toast(changes.problem() != null ? changes.problem()
+            : count + (count == 1 ? " copy" : " copies") + " moved to trash. Undo puts them back.");
         if (screen == COPIES) showCopies();
       });
     });
@@ -1167,7 +1207,7 @@ public final class MainActivity extends Activity {
   private void refreshButtons() {
     if (undoButton == null) return;
     if (actions[0] == null) {
-      enable(undoButton, !busy && !undo.isEmpty());
+      enable(undoButton, !busy && cards.canUndo());
       return;
     } // the duplicates screen has only Undo
     boolean any = !busy && !current().isEmpty();
@@ -1177,11 +1217,11 @@ public final class MainActivity extends Activity {
       actions[action].setAlpha(any ? 1 : .45f); // still pressable, so a missing folder can always be chosen
     }
     enable(prefixButton, any);
-    String  prefix = prefix(folder);
+    String prefix = cards.prefix(folder);
     boolean on     = any && prefix != null;
     if (on) for (File file : current()) on &= Sorter.hasPrefix(file, prefix);
     ((ImageView) prefixButton).setImageTintList(ColorStateList.valueOf(on ? ui.accent : ui.text)); // lit like the stars
-    enable(undoButton, !busy && !undo.isEmpty());
+    enable(undoButton, !busy && cards.canUndo());
     refreshStars();
   }
 
@@ -1229,36 +1269,16 @@ public final class MainActivity extends Activity {
     if (busy || files.isEmpty()) return;
     busy = true;
     work.execute(() -> {
-      Map<File, Sorter.Dir> dirs    = new HashMap<>();
-      List<String>          ops     = new ArrayList<>();
-      List<File[]>          changed = new ArrayList<>();
-      Map<File, String>     with    = new HashMap<>();
-      Set<File>             done    = new HashSet<>();
-      String                error   = null;
-      int                   failed  = 0;
-      for (File file : files)
-        try {
-          Sorter.Dir dir  = dirs.computeIfAbsent(file.getParentFile(), Sorter.Dir::new);
-          String     note = Rating.write(dir, file, rating);
-          done.add(file);
-          if (note == null) continue;
-          Collections.addAll(ops, "rate", file.getPath(), note);
-          changed.add(new File[]{file, file});
-          with.put(file, dir.extras(file));
-        } catch (IOException | RuntimeException exception) {
-          failed++;
-          error = exception.getMessage();
-        }
+      Changes changes = Changes.rate(files, rating);
       forgetNames();
-      tellGallery(changed);
-      final String problem = problem(failed, error);
+      tellGallery(changes.moved);
       runOnUiThread(() -> {
         busy = false;
-        remember(ops);
-        for (File file : done) ratings.put(file, rating);
-        extras.putAll(with);
-        if (problem != null) {
-          toast(problem);
+        cards.remember(changes.steps);
+        for (File file : changes.rated) ratings.put(file, rating);
+        extras.putAll(changes.companions);
+        if (changes.problem() != null) {
+          toast(changes.problem());
           if (hint != null) hint.setVisibility(View.GONE);
         }
         if (screen == GRID) selectionChanged();
@@ -1270,36 +1290,12 @@ public final class MainActivity extends Activity {
     });
   }
 
-  private void remember(List<String> ops) {
-    if (ops.isEmpty()) return;
-    undo.add(ops.toArray(new String[0]));
-    saveUndo();
-  }
-
   /**
    * Returns false if nothing was started.
    */
   private boolean act(int action, List<File> chosen) {
-    if (busy || chosen.isEmpty()) return false;
-    final File   to     = action == LEFT || action == RIGHT ? target(action) : null;
-    final String prefix = prefix(folder);
-    if ((action == LEFT || action == RIGHT) && to == null) {
-      pickFolder(action, folder, () -> {
-        File dir = target(action);
-        if (Sorter.inside(dir, folder)) { // photos already in the chosen folder no longer need sorting
-          File now = pos < photos.size() ? photos.get(pos) : null;
-          photos.removeIf(file -> Sorter.inside(file, dir));
-          if (grid != null) grid.selected.removeIf(file -> Sorter.inside(file, dir));
-          pos = Math.max(0, photos.indexOf(now));
-        }
-        if (!act(action, chosen)) reload(null);
-      });
-      return false;
-    }
-    if (action == PREFIX && prefix == null) {
-      askPrefix(folder, () -> act(action, chosen));
-      return false;
-    }
+    if (busy || chosen.isEmpty() || asksFirst(action, chosen)) return false;
+    final File to = action == LEFT || action == RIGHT ? target(action) : null;
     final List<File> files = new ArrayList<>(chosen);
     // The chosen folder may itself hold some of these photos; they are already in place.
     if (to != null && Sorter.inside(to, folder)) files.removeIf(file -> Sorter.inside(file, to));
@@ -1308,178 +1304,129 @@ public final class MainActivity extends Activity {
     refreshButtons();
     final boolean flying = screen == SINGLE && action != PREFIX;
     if (flying) photo.fly(action);
-    final long start = System.currentTimeMillis();
-    final File here  = folder;
+    final long   start  = System.currentTimeMillis();
+    final File   here   = folder;
+    final String prefix = cards.prefix(folder);
     work.execute(() -> {
-      List<String> ops     = new ArrayList<>();       // one entry per photo, for undo
-      List<File[]> changed = new ArrayList<>();   // every file moved, companions included
-      Set<File>    did     = new HashSet<>();
-      String       error   = null;
-      int          failed  = 0;
-      boolean      add     = false;
-      if (action == PREFIX) for (File file : files) add |= !Sorter.hasPrefix(file, prefix); // mixed: add to the rest
-      Map<File, Set<String>> kepts = new HashMap<>();
-      Map<File, Sorter.Dir>  dirs  = new HashMap<>();
-      for (File file : files)
-        try {
-          if (did.contains(file)) continue; // already went along with a photo of the same name
-          List<File[]> moved;
-          File         dir   = file.getParentFile();
-          Set<String>  marks = kepts.computeIfAbsent(dir, key -> new HashSet<>(marks(key)));
-          Sorter.Dir   from  = action == KEEP ? null : dirs.computeIfAbsent(dir, Sorter.Dir::new);
-          if (action == KEEP) {
-            marks.add(mark(file));
-            moved = Collections.singletonList(new File[]{file, file});
-          } else if (action == TRASH) moved = Sorter.trash(from, file, trashDir, System.currentTimeMillis());
-          else if (action == PREFIX) moved = Sorter.setPrefix(from, file, prefix, add);
-          else
-            moved = Sorter.move(from, file,
-                dirs.computeIfAbsent(Sorter.sameTree(file, here, to), Sorter.Dir::new), Sorter.stem(file.getName()));
-          if (moved.isEmpty()) continue;
-          for (File[] pair : moved) {
-            did.add(pair[0]);
-            changed.add(pair);
-            if (action == PREFIX && marks.remove(pair[0].getName() + "/" + pair[1].lastModified()))
-              marks.add(mark(pair[1]));
-          }
-          Collections.addAll(ops, action == KEEP ? "keep" : action == TRASH ? "trash" : "move", file.getPath(), moved.get(0)[1].getPath());
-        } catch (IOException | RuntimeException exception) {
-          failed++;
-          error = exception.getMessage();
-        }
-      if (action == KEEP || action == PREFIX) for (Map.Entry<File, Set<String>> entry : kepts.entrySet())
-        kept.edit().putStringSet(entry.getKey().getPath(), entry.getValue()).apply();
+      Changes changes = action == KEEP ? Changes.keep(files, cards)
+          : action == TRASH ? Changes.trash(files, trashDir, start)
+          : action == PREFIX ? Changes.prefix(files, prefix, cards)
+          : Changes.move(files, here, to);
       forgetNames();
-      if (action != KEEP) tellGallery(changed);
-      final String problem = problem(failed, error);
-      final long   wait    = flying ? Math.max(0, start + PhotoView.FLY - System.currentTimeMillis()) : 0;
-      getWindow().getDecorView().postDelayed(() -> acted(action, ops, changed, problem), wait);
+      if (action != KEEP) tellGallery(changes.moved);
+      final long wait = flying ? Math.max(0, start + PhotoView.FLY - System.currentTimeMillis()) : 0;
+      getWindow().getDecorView().postDelayed(() -> acted(action, changes), wait);
     });
     return true;
   }
 
-  private void acted(int action, List<String> ops, List<File[]> changed, String problem) {
-    busy = false;
-    remember(ops);
-    if (problem != null) toast(problem);
-    if (screen != SINGLE && screen != GRID) return;
-    if (action == PREFIX) {
-      for (File[] pair : changed) {
-        File was = pair[0], now = pair[1];
-        if (extras.containsKey(was)) extras.put(now, extras.remove(was));
-        if (ratings.containsKey(was)) ratings.put(now, ratings.remove(was));
-        if (handled.remove(was)) handled.add(now);
-        int index = photos.indexOf(was);
-        if (index >= 0) photos.set(index, now);
-        if (grid != null && grid.selected.remove(was)) grid.selected.add(now);
-      }
-    } else {
-      Set<File> gone = new HashSet<>();
-      for (File[] pair : changed) gone.add(pair[0]);
-      if (action == KEEP) handled.addAll(gone);
-      else handled.removeAll(gone);
-      if (action == KEEP && showAll()) pos++; // stays in the list, so go on to the next
-      else photos.removeAll(gone);
-      if (grid != null) grid.selected.removeAll(gone);
+  /**
+   * Asks for the folder or the prefix if it is not set yet, then goes on. False if there is nothing to ask.
+   */
+  private boolean asksFirst(int action, List<File> chosen) {
+    if (action == PREFIX && cards.prefix(folder) == null) {
+      askPrefix(folder, () -> act(action, chosen));
+      return true;
     }
+    if (action != LEFT && action != RIGHT || target(action) != null) return false;
+    pickFolder(action, folder, () -> {
+      leaveOut(target(action));
+      if (!act(action, chosen)) reload(null);
+    });
+    return true;
+  }
+
+  /**
+   * Photos already in a newly chosen folder no longer need sorting.
+   */
+  private void leaveOut(File dir) {
+    if (!Sorter.inside(dir, folder)) return;
+    File now = here();
+    photos.removeIf(file -> Sorter.inside(file, dir));
+    if (grid != null) grid.selected.removeIf(file -> Sorter.inside(file, dir));
+    pos = Math.max(0, photos.indexOf(now));
+  }
+
+  private void acted(int action, Changes changes) {
+    busy = false;
+    cards.remember(changes.steps);
+    if (changes.problem() != null) toast(changes.problem());
+    if (screen != SINGLE && screen != GRID) return;
+    if (action == PREFIX) for (File[] pair : changes.moved) renamed(pair[0], pair[1]);
+    else sorted(changes.moved, action == KEEP);
     if (screen == GRID) {
       if (photos.isEmpty()) showGrid();
       else selectionChanged();
-    } else if (action == PREFIX || ops.isEmpty()) {
+    } else if (action == PREFIX || changes.steps.isEmpty()) {
       photo.home(true);
       showTitle();
       refreshButtons();
     } else showPhoto();
   }
 
+  /**
+   * Keeps what is known about a photo when its name changes.
+   */
+  private void renamed(File was, File now) {
+    if (extras.containsKey(was)) extras.put(now, extras.remove(was));
+    if (ratings.containsKey(was)) ratings.put(now, ratings.remove(was));
+    if (handled.remove(was)) handled.add(now);
+    int index = photos.indexOf(was);
+    if (index >= 0) photos.set(index, now);
+    if (grid != null && grid.selected.remove(was)) grid.selected.add(now);
+  }
+
+  /**
+   * Takes sorted photos off the screen. With "Show all", kept ones stay.
+   */
+  private void sorted(List<File[]> moved, boolean keep) {
+    Set<File> gone = new HashSet<>();
+    for (File[] pair : moved) gone.add(pair[0]);
+    if (keep) handled.addAll(gone);
+    else handled.removeAll(gone);
+    if (keep && cards.showAll()) pos++; // stays in the list, so go on to the next
+    else photos.removeAll(gone);
+    if (grid != null) grid.selected.removeAll(gone);
+  }
+
   // ---- Choosing folders and the prefix ----
 
   private void undoLast() {
-    if (busy || undo.isEmpty()) return;
-    final String[] steps = undo.remove(undo.size() - 1);
+    if (busy || !cards.canUndo()) return;
+    final String[] steps = cards.takeLast();
     busy = true;
     refreshButtons();
     work.execute(() -> {
-      List<File[]>          changed = new ArrayList<>();
-      Map<File, Sorter.Dir> dirs    = new HashMap<>();
-      String                error   = null;
-      File                  back    = null;
-      for (int index = steps.length - 3; index >= 0; index -= 3)
-        try {
-          File        was   = new File(steps[index + 1]), now = new File(steps[index + 2]);
-          String      key   = was.getParent();
-          Set<String> marks = new HashSet<>(kept.getStringSet(key, Collections.emptySet()));
-          if (steps[index].equals("keep")) {
-            marks.remove(mark(was));
-            back = was;
-          } else if (steps[index].equals("rate")) {
-            Rating.undo(dirs.computeIfAbsent(was.getParentFile(), Sorter.Dir::new), was, steps[index + 2]);
-            changed.add(new File[]{was, was});
-            back = was;
-          } else {
-            List<File[]> moved = steps[index].equals("trash") ? Sorter.restore(now)
-                : Sorter.putBack(dirs.computeIfAbsent(now.getParentFile(), Sorter.Dir::new), now,
-                dirs.computeIfAbsent(was.getParentFile(), Sorter.Dir::new), Sorter.stem(was.getName()));
-            for (File[] pair : moved)
-              if (marks.remove(pair[0].getName() + "/" + pair[1].lastModified())) marks.add(mark(pair[1]));
-            changed.addAll(moved);
-            back = moved.get(0)[1];
-          }
-          kept.edit().putStringSet(key, marks).apply();
-        } catch (IOException | RuntimeException exception) {
-          error = exception.getMessage();
-        }
-      tellGallery(changed);
-      final String problem = error;
-      final File   focus   = back;
-      runOnUiThread(() -> {
-        busy = false;
-        saveUndo(); // only now, so an interrupted undo can be tried again
-        if (problem != null) toast(problem);
-        if (folder == null) return;
-        if (screen == COPIES) {
-          showCopies();
-          return;
-        }
-        if (focus != null && !Sorter.inside(focus, folder))
-          toast("Put back in " + label(focus.getParentFile()));
-        reload(focus);
-      });
+      Changes changes = Changes.undo(steps, cards);
+      tellGallery(changes.moved);
+      runOnUiThread(() -> undone(changes));
     });
   }
 
-  private List<File> folders() {
-    List<File> out = new ArrayList<>();
-    try {
-      JSONArray array = new JSONArray(prefs.getString("folders", "[]"));
-      for (int index = 0; index < array.length(); index++) out.add(new File(array.getString(index)));
-    } catch (JSONException exception) {
-      out.clear();
+  private void undone(Changes changes) {
+    busy = false;
+    cards.saveUndo(); // only now, so an interrupted undo can be tried again
+    if (changes.error != null) toast(changes.error);
+    if (folder == null) return;
+    if (screen == COPIES) {
+      showCopies();
+      return;
     }
-    return out;
-  }
-
-  private void saveFolders(List<File> list) {
-    JSONArray array = new JSONArray();
-    for (File file : list) array.put(file.getPath());
-    prefs.edit().putString("folders", array.toString()).apply();
+    File back = changes.putBack;
+    if (back != null && !Sorter.inside(back, folder)) toast("Put back in " + label(back.getParentFile()));
+    reload(back);
   }
 
   private File target(int side) {
-    return target(side, folder);
-  }
-
-  private File target(int side, File dir) {
-    String path = prefs.getString((side == LEFT ? "left:" : "right:") + dir.getPath(), null);
-    return path == null ? null : new File(path);
+    return cards.target(side, folder);
   }
 
   private void pickFolder(int side, File of, Runnable then) {
-    File now = target(side, of);
+    File now = cards.target(side, of);
     browse(side == LEFT ? "Swipe left goes to" : "Swipe right goes to",
         now != null && now.isDirectory() ? now : pictures.isDirectory() ? pictures : root,
         dir -> !dir.equals(of) && !dir.equals(root), dir -> {
-          prefs.edit().putString((side == LEFT ? "left:" : "right:") + of.getPath(), dir.getPath()).apply();
+          cards.setTarget(side, of, dir);
           then.run();
         });
   }
@@ -1517,26 +1464,22 @@ public final class MainActivity extends Activity {
   // ---- Small helpers ----
 
   private void askPrefix(File of, Runnable then) {
-    String   now   = prefix(of), key = "prefix:" + of.getPath();
-    EditText field = input(now != null ? now : prefs.getString("prefix", "")); // suggests the one older versions shared
+    String   now   = cards.prefix(of);
+    EditText field = input(now != null ? now : cards.suggestedPrefix());
     Ui.Sheet sheet = ui.new Sheet(this, "Prefix for " + of.getName(),
         "Added to the start of file names. FAV_ turns IMG_1.jpg into FAV_IMG_1.jpg");
     sheet.body.addView(field);
     sheet.button("Cancel", false, null);
-    if (now != null) sheet.button("Clear", false, () -> prefs.edit().remove(key).apply());
+    if (now != null) sheet.button("Clear", false, () -> cards.setPrefix(of, null));
     sheet.button("Save", true, () -> {
       String prefix = field.getText().toString();
       if (!Sorter.validPrefix(prefix)) {
         toast("Use 1 to 40 characters, without / \\ : * ? \" < > | or a dot at the start");
         return;
       }
-      prefs.edit().putString(key, prefix).apply();
+      cards.setPrefix(of, prefix);
       then.run();
     }).show();
-  }
-
-  private Set<String> marks(File dir) {
-    return kept.getStringSet(dir.getPath(), Collections.emptySet());
   }
 
   private String label(File file) {
@@ -1552,27 +1495,6 @@ public final class MainActivity extends Activity {
     for (File[] pair : changed) for (File file : pair) if (!Sorter.inside(file, trashDir)) paths.add(file.getPath());
     if (!paths.isEmpty())
       MediaScannerConnection.scanFile(getApplicationContext(), paths.toArray(new String[0]), null, null);
-  }
-
-  private void saveUndo() {
-    while (undo.size() > 100) undo.remove(0);
-    JSONArray array = new JSONArray();
-    for (String[] steps : undo) array.put(new JSONArray(Arrays.asList(steps)));
-    prefs.edit().putString("undo", array.toString()).apply();
-  }
-
-  private void loadUndo() {
-    try {
-      JSONArray array = new JSONArray(prefs.getString("undo", "[]"));
-      for (int index = 0; index < array.length(); index++) {
-        JSONArray saved = array.getJSONArray(index);
-        String[]  steps = new String[saved.length()];
-        for (int step = 0; step < steps.length; step++) steps[step] = saved.getString(step);
-        undo.add(steps);
-      }
-    } catch (JSONException exception) {
-      undo.clear();
-    }
   }
 
   private void toast(String text) {
@@ -1645,7 +1567,7 @@ public final class MainActivity extends Activity {
       badge.setImageTintList(ColorStateList.valueOf(on ? ui.onAccent : ui.text));
       pic.setAlpha(old && !on ? .5f : 1f);
       text.setText(bin ? Sorter.daysLeft(file, System.currentTimeMillis()) + " days left" : name(file) + extra(file));
-      String prefix = bin ? null : prefix(folder);
+      String prefix = bin ? null : cards.prefix(folder);
       label.setVisibility(prefix != null && Sorter.hasPrefix(file, prefix) ? VISIBLE : GONE);
       Runnable rating = () -> showRating(bin ? 0 : ratings.getOrDefault(file, 0));
       rating.run();

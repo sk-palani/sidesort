@@ -221,7 +221,9 @@ def grid():
     stars, prefixed = {0: 4, 4: 5, 5: 5, 8: 3}, (2, 5)
     items = [(kind, ('FAV_' if index in prefixed else '') + f'IMG_{2052 - index}.jpg', index in (0, 1, 4), stars.get(index, 0), index in prefixed) for index, kind in enumerate(kinds)]
     order = group('sort', surface(12, 98, text_width('Newest first', 16) + 64, 40, 20), icon('sort', 28, 107, 22), text(58, 124, 'Newest first', 16, True))
-    return back_bar('3 selected', 'Swipe one, or use the buttons', show_all('image')) + order + tiles(148, items, tools(0))
+    left  = WIDTH - 76 - text_width('Select all', 16)
+    every = group('select-all', surface(left, 98, text_width('Select all', 16) + 64, 40, 20), icon('check', left + 16, 107, 22), text(left + 46, 124, 'Select all', 16, True))
+    return back_bar('3 selected', 'Swipe one, or use the buttons', show_all('image')) + order + every + tiles(148, items, tools(0))
 
 
 def duplicates():

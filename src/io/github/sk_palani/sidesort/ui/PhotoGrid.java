@@ -88,6 +88,29 @@ final class PhotoGrid extends GridView {
     cancelled.recycle();
   }
 
+  private boolean onSelected() {
+    return swipes && isEnabled() && downItem >= 0 && downItem < items.size() && selected.contains(items.get(downItem));
+  }
+
+  private boolean movedSideways() {
+    float across = Math.abs(touchX - downX);
+    return across > slop && across > 2 * Math.abs(touchY - downY);
+  }
+
+  /**
+   * Ends a selection or a swipe. False if the finger did neither, so the grid handles it.
+   */
+  private boolean released(MotionEvent event) {
+    int was = mode;
+    mode = IDLE;
+    if (was == SELECTING) cancelSuper(event);
+    if (was == SWIPING) {
+      listener.onDrag(PhotoView.NONE, 0);
+      if (progress() >= 1 && event.getActionMasked() == MotionEvent.ACTION_UP) listener.onSwipe(direction());
+    }
+    return was != IDLE;
+  }
+
   @Override
   public boolean dispatchTouchEvent(MotionEvent event) {
     touchX = event.getX();
@@ -100,9 +123,7 @@ final class PhotoGrid extends GridView {
         downItem = pointToPosition((int) touchX, (int) touchY);
         break;
       case MotionEvent.ACTION_MOVE:
-        if (mode == IDLE && swipes && isEnabled() && downItem >= 0 && downItem < items.size()
-            && selected.contains(items.get(downItem))
-            && Math.abs(touchX - downX) > slop && Math.abs(touchX - downX) > 2 * Math.abs(touchY - downY)) {
+        if (mode == IDLE && onSelected() && movedSideways()) {
           mode = SWIPING;
           cancelSuper(event);
         }
@@ -111,18 +132,7 @@ final class PhotoGrid extends GridView {
         break;
       case MotionEvent.ACTION_UP:
       case MotionEvent.ACTION_CANCEL:
-        int was = mode;
-        mode = IDLE;
-        if (was == SELECTING) {
-          cancelSuper(event);
-          return true;
-        }
-        if (was == SWIPING) {
-          listener.onDrag(PhotoView.NONE, 0);
-          int direction = direction();
-          if (progress() >= 1 && event.getActionMasked() == MotionEvent.ACTION_UP) listener.onSwipe(direction);
-          return true;
-        }
+        if (released(event)) return true;
         break;
       default:
         if (mode != IDLE) return true;

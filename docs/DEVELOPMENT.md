@@ -18,9 +18,13 @@ By running `get_tools.sh` you accept the [Android SDK licence](https://developer
 | File | What it holds |
 |---|---|
 | `files/Sorter.java` | Moves, companions, folder tree, prefix, trash, restore |
+| `files/Changes.java` | One action on many photos (keep, move, trash, prefix, rate) and its undo |
 | `files/Rating.java` | Reads and writes star ratings in XMP and JPEG; compares pictures |
+| `files/Xmp.java`, `files/Jpeg.java` | The rating inside XMP text; the parts of a JPEG header |
 | `files/Duplicates.java` | Finds exact copies and trashes them safely |
+| `files/Place.java` | Finds the same row of the grid again after photos were added or moved |
 | `ui/MainActivity.java` | Screens and actions |
+| `ui/Cards.java` | Saved settings of each card, kept photos and undo steps |
 | `ui/PhotoView.java`, `ui/PhotoGrid.java` | Swipe view and grid |
 | `ui/Ui.java` | Colours and building blocks |
 
@@ -56,6 +60,9 @@ sudo apt install python3-gi python3-gi-cairo gir1.2-rsvg-2.0   # only needed for
 ```
 
 It writes light mockups to `docs/screens/`, dark ones to `dark/`, wireframes to `wireframes/` and PNG copies to `png/`. Icons come from `res/drawable`, and the colours match `Ui.java`. Real screenshots are in `docs/screenshots/`; they use made-up pictures only.
+
+## Checks on GitHub
+`.github/workflows/ci.yml` runs the tests on every pull request and keeps one comment there up to date with the result, the version and whether merging drafts a release. Pull requests from forks get no comment, because GitHub does not let them write; the result is still in the checks.
 
 ## Releasing
 The version is in `version.txt` as `major.minor.patch`:
