@@ -44,6 +44,8 @@ import io.github.sk_palani.sidesort.files.Sorter;
 
 @SuppressWarnings("deprecation") // Plain file access is what lets photos move without a prompt each time.
 public final class MainActivity extends Activity {
+  private static final int AS_LEFT = -1; // "pos" of a card that is being opened
+  private static final int NEXT_KEPT = 12; // how many photos to note, in case the first ones are gone next time
   private static final int LEFT = PhotoView.LEFT, RIGHT = PhotoView.RIGHT, KEEP = PhotoView.UP, TRASH = PhotoView.DOWN, PREFIX = 4;
   private static final int HOME = 0, SINGLE = 1, GRID = 2, BIN = 3, COPIES = 4;
   private static final int[]                    ICONS           = {R.drawable.ic_left,
@@ -151,7 +153,7 @@ public final class MainActivity extends Activity {
     else if (folder == null) showHome();
     else if (screen == COPIES) {
       if (copies == null) showCopies();
-    } else reload(pos < photos.size() ? photos.get(pos) : null); // files may have changed while away
+    } else reload(here()); // files may have changed while away
   }
 
   @Override
@@ -296,7 +298,7 @@ public final class MainActivity extends Activity {
   }
 
   /**
-   * Counts the new photos of a card and shows one of them. Runs on the work thread.
+   * Counts the new photos of a card and shows the one it will open at. Runs on the work thread.
    */
   private void fillCard(File cardFolder, int thisRequest, TextView count, ImageView pic) {
     List<File> all   = cardFolder.isDirectory() ? Sorter.photosIn(cardFolder, skipped(cardFolder), cards.subfolders(cardFolder)) : null;
@@ -304,11 +306,13 @@ public final class MainActivity extends Activity {
     if (all != null)
       for (File file : all) if (!cards.get(file.getParentFile()).contains(Changes.mark(file))) fresh.add(file);
     final String     status = status(all, fresh.size());
-    final List<File> shown  = fresh.isEmpty() ? all : fresh;
+    final List<File> shown  = fresh.isEmpty() || cards.showAll() ? all : fresh;
+    if (shown != null) Sorter.sort(shown, cards.order(cardFolder));
+    final int current = shown == null ? 0 : find(cards.place(cardFolder, cards.inGrid(cardFolder)), shown);
     runOnUiThread(() -> {
       if (thisRequest != request) return;
       count.setText(status);
-      if (shown != null && !shown.isEmpty()) thumbnail(shown.get(0), pic, () -> {
+      if (shown != null && !shown.isEmpty()) thumbnail(shown.get(current), pic, () -> {
         pic.setPadding(0, 0, 0, 0);
         pic.setImageTintList(null);
         pic.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -367,7 +371,7 @@ public final class MainActivity extends Activity {
         cards.setOrder(cardFolder, order);
         pos  = 0;
         grid = null; // so the new order starts at the top
-        cards.forgetPlace(cardFolder);
+        cards.forgetPlaces(cardFolder);
         reload(null);
       };
       String under = order == Sorter.FOLDER ? "Oldest first in each" : null;
@@ -389,11 +393,14 @@ public final class MainActivity extends Activity {
     return out;
   }
 
+  /**
+   * Opens a card the way it was left: the same view, at the same place.
+   */
   private void openFolder(File chosen) {
     folder   = chosen;
     photos   = new ArrayList<>();
-    pos      = 0;
-    screen   = SINGLE;
+    pos      = AS_LEFT;
+    screen   = cards.inGrid(chosen) ? GRID : SINGLE;
     fromGrid = false;
     reload(null);
   }
@@ -437,7 +444,9 @@ public final class MainActivity extends Activity {
         handled = old;
         ratings.clear();
         int index = focus == null ? -1 : photos.indexOf(focus);
-        pos = index >= 0 ? index : Math.min(pos, Math.max(0, photos.size() - 1));
+        if (index >= 0) pos = index;
+        else if (pos == AS_LEFT) pos = find(cards.place(folder, false), photos);
+        else pos = Math.min(pos, Math.max(0, photos.size() - 1));
         if (screen == GRID) showGrid();
         else showSingle();
       });
@@ -483,7 +492,7 @@ public final class MainActivity extends Activity {
     CheckBox     all    = ui.check("Show all", cards.showAll());
     all.setOnCheckedChangeListener((view, on) -> {
       cards.setShowAll(on);
-      if (!busy) reload(pos < photos.size() ? photos.get(pos) : null);
+      if (!busy) reload(here());
     });
     top.addView(all);
     top.addView(ui.iconButton(otherIcon, otherName, view -> {
@@ -564,7 +573,7 @@ public final class MainActivity extends Activity {
       else act(action, current());
     });
     if (side) button.setOnLongClickListener(view -> {
-      if (!busy) pickFolder(action, folder, () -> reload(pos < photos.size() ? photos.get(pos) : null));
+      if (!busy) pickFolder(action, folder, () -> reload(here()));
       return true;
     });
     actions[action] = button;
@@ -644,12 +653,30 @@ public final class MainActivity extends Activity {
   }
 
   /**
-   * Notes how far the grid is scrolled, for the next time this card's grid is shown.
+   * The photo shown one by one, or null if there is none.
+   */
+  private File here() {
+    return pos >= 0 && pos < photos.size() ? photos.get(pos) : null;
+  }
+
+  private static int find(Place place, List<File> list) {
+    return place == null ? 0 : place.find(list);
+  }
+
+  /**
+   * Notes the view and the place in it, for the next time this card is opened.
    */
   private void rememberPlace() {
-    if (screen != GRID || grid == null || grid.getChildCount() == 0) return;
+    if (screen == SINGLE && photo != null) {
+      cards.setInGrid(folder, false);
+      if (here() != null) cards.setPlace(folder, false,
+          new Place(new ArrayList<>(photos.subList(pos, Math.min(pos + NEXT_KEPT, photos.size()))), pos, photos.size(), 0));
+    }
+    if (screen != GRID || grid == null) return;
+    cards.setInGrid(folder, true);
+    if (grid.getChildCount() == 0) return;
     int first = grid.getFirstVisiblePosition(), end = Math.min(grid.getLastVisiblePosition() + 1, grid.items.size());
-    if (first < end) cards.setPlace(folder, new Place(new ArrayList<>(grid.items.subList(first, end)),
+    if (first < end) cards.setPlace(folder, true, new Place(new ArrayList<>(grid.items.subList(first, end)),
         first, grid.items.size(), -grid.getChildAt(0).getTop()));
   }
 
@@ -657,7 +684,7 @@ public final class MainActivity extends Activity {
    * Scrolls a new grid to where it was. The photo just looked at is always in view.
    */
   private void scrollBack(PhotoGrid shown, int current) {
-    final Place place = cards.place(folder);
+    final Place place = cards.place(folder, true);
     shown.setSelection(place == null ? current : place.find(photos));
     shown.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
       @Override
@@ -1314,7 +1341,7 @@ public final class MainActivity extends Activity {
    */
   private void leaveOut(File dir) {
     if (!Sorter.inside(dir, folder)) return;
-    File now = pos < photos.size() ? photos.get(pos) : null;
+    File now = here();
     photos.removeIf(file -> Sorter.inside(file, dir));
     if (grid != null) grid.selected.removeIf(file -> Sorter.inside(file, dir));
     pos = Math.max(0, photos.indexOf(now));

@@ -132,11 +132,22 @@ final class Cards implements Changes.Marks {
   }
 
   /**
-   * How far the grid was scrolled, or null if that is not known.
+   * Whether the card was last left in the grid, and not one by one.
    */
-  Place place(File card) {
+  boolean inGrid(File card) {
+    return prefs.getBoolean("grid:" + card.getPath(), false);
+  }
+
+  void setInGrid(File card, boolean on) {
+    prefs.edit().putBoolean("grid:" + card.getPath(), on).apply();
+  }
+
+  /**
+   * Where the grid, or the photos one by one, were left. Null if that is not known.
+   */
+  Place place(File card, boolean inGrid) {
     try {
-      JSONObject saved = new JSONObject(prefs.getString("place:" + card.getPath(), "{}"));
+      JSONObject saved = new JSONObject(prefs.getString(placeKey(card, inGrid), "{}"));
       JSONArray  names = saved.getJSONArray("seen");
       List<File> seen  = new ArrayList<>();
       for (int index = 0; index < names.length(); index++) seen.add(new File(names.getString(index)));
@@ -146,19 +157,23 @@ final class Cards implements Changes.Marks {
     }
   }
 
-  void setPlace(File card, Place place) {
+  void setPlace(File card, boolean inGrid, Place place) {
     JSONArray names = new JSONArray();
     for (File file : place.seen) names.put(file.getPath());
     try {
-      prefs.edit().putString("place:" + card.getPath(), new JSONObject().put("seen", names).put("index", place.index)
+      prefs.edit().putString(placeKey(card, inGrid), new JSONObject().put("seen", names).put("index", place.index)
           .put("total", place.total).put("offset", place.offset).toString()).apply();
     } catch (JSONException exception) {
-      forgetPlace(card);
+      forgetPlaces(card);
     }
   }
 
-  void forgetPlace(File card) {
-    prefs.edit().remove("place:" + card.getPath()).apply();
+  void forgetPlaces(File card) {
+    prefs.edit().remove(placeKey(card, true)).remove(placeKey(card, false)).apply();
+  }
+
+  private static String placeKey(File card, boolean inGrid) {
+    return (inGrid ? "place:" : "photo:") + card.getPath();
   }
 
   boolean showAll() {
